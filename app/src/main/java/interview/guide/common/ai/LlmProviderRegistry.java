@@ -3,18 +3,15 @@ package interview.guide.common.ai;
 import com.openai.client.OpenAIClient;
 import interview.guide.common.config.LlmProviderProperties;
 import interview.guide.common.config.LlmProviderProperties.AdvisorConfig;
-import interview.guide.common.config.LlmProviderProperties.ProviderConfig;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
-import interview.guide.modules.llmprovider.model.LlmGlobalSettingEntity;
-import interview.guide.modules.llmprovider.model.LlmProviderEntity;
-import interview.guide.modules.llmprovider.model.UserModelOverrideEntity;
 import interview.guide.modules.llmprovider.repository.LlmGlobalSettingRepository;
 import interview.guide.modules.llmprovider.repository.LlmProviderRepository;
 import interview.guide.modules.llmprovider.repository.UserModelOverrideRepository;
 import interview.guide.modules.llmprovider.service.ApiKeyEncryptionService;
 import interview.guide.modules.llmprovider.service.LlmProviderCatalog;
 import interview.guide.modules.llmprovider.service.LlmProviderCatalog.ProviderSnapshot;
+import interview.guide.modules.llmprovider.service.LlmModelPolicy;
 import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -59,17 +56,14 @@ public class LlmProviderRegistry {
     private final Map<String, OpenAiChatModel> chatModelCache = new ConcurrentHashMap<>();
     private final Map<String, OpenAiChatModel> reasoningChatModelCache = new ConcurrentHashMap<>();
     private final Map<String, EmbeddingModel> embeddingModelCache = new ConcurrentHashMap<>();
-    private final LlmProviderRepository providerRepository;
-    private final LlmGlobalSettingRepository globalSettingRepository;
-    private final UserModelOverrideRepository userModelOverrideRepository;
     private final LlmProviderCatalog catalog;
+    private final LlmModelPolicy modelPolicy;
 
     private final ToolCallingManager toolCallingManager;
     private final ObservationRegistry observationRegistry;
     private final ToolCallback interviewSkillsToolCallback;
     private final ChatMemory chatMemory;
     private final AiCallMeter aiCallMeter;
-    private AiUserTierResolver aiUserTierResolver;
     private static final Map<String, String> RECOMMENDED_EMBEDDING_MODELS = Map.of(
         "dashscope", "text-embedding-v3",
         "glm", "embedding-3",
@@ -93,10 +87,9 @@ public class LlmProviderRegistry {
             @Autowired(required = false) ChatMemory chatMemory,
             @Autowired(required = false) AiCallMeter aiCallMeter) {
         this.properties = properties;
-        this.providerRepository = providerRepository;
-        this.globalSettingRepository = globalSettingRepository;
-        this.userModelOverrideRepository = userModelOverrideRepository;
         this.catalog = new LlmProviderCatalog(properties, providerRepository, encryptionService);
+        this.modelPolicy = new LlmModelPolicy(properties, providerRepository,
+            globalSettingRepository, userModelOverrideRepository, catalog);
         this.toolCallingManager = toolCallingManager;
         this.observationRegistry = observationRegistry;
         this.interviewSkillsToolCallback = interviewSkillsToolCallback;
@@ -119,7 +112,7 @@ public class LlmProviderRegistry {
      */
     @Autowired(required = false)
     public void setAiUserTierResolver(AiUserTierResolver aiUserTierResolver) {
-        this.aiUserTierResolver = aiUserTierResolver;
+        this.modelPolicy.setAiUserTierResolver(aiUserTierResolver);
     }
 
     /**
@@ -664,46 +657,15 @@ public class LlmProviderRegistry {
     }
 
     private String resolveProviderId(String providerId) {
-        Long userId = currentUserId();
-        if (userId != null && aiUserTierResolver != null
-            && aiUserTierResolver.isFreeTier(userId)) {
-            String freeProvider = properties.getTier().getFreeTextProvider();
-            if (!isBlank(freeProvider) && isProviderUsable(freeProvider)) {
-                return freeProvider;
-            }
-        }
-        if (userId != null && aiUserTierResolver != null
-            && aiUserTierResolver.isAuthorizedTier(userId)) {
-            return resolveDefaultChatProviderId();
-        }
-        if (providerId == null || providerId.isBlank() || "default".equalsIgnoreCase(providerId.trim())) {
-            return resolveChatProviderIdForCurrentUser();
-        }
-        return providerId;
+        return modelPolicy.resolveProviderId(providerId);
     }
 
     private String resolveDefaultChatProviderId() {
-        if (globalSettingRepository == null) {
-            return properties.getDefaultProvider();
-        }
-        return globalSettingRepository.findById(LlmGlobalSettingEntity.SINGLETON_ID)
-            .map(LlmGlobalSettingEntity::getDefaultChatProviderId)
-            .filter(id -> !isBlank(id))
-            .orElse(properties.getDefaultProvider());
+        return modelPolicy.resolveDefaultChatProviderId();
     }
 
     private String resolveDefaultEmbeddingProviderId() {
-        if (globalSettingRepository == null) {
-            return !isBlank(properties.getDefaultEmbeddingProvider())
-                ? properties.getDefaultEmbeddingProvider()
-                : properties.getDefaultProvider();
-        }
-        return globalSettingRepository.findById(LlmGlobalSettingEntity.SINGLETON_ID)
-            .map(LlmGlobalSettingEntity::getDefaultEmbeddingProviderId)
-            .filter(id -> !isBlank(id))
-            .orElseGet(() -> !isBlank(properties.getDefaultEmbeddingProvider())
-                ? properties.getDefaultEmbeddingProvider()
-                : properties.getDefaultProvider());
+        return modelPolicy.resolveDefaultEmbeddingProviderId();
     }
 
     /**
@@ -711,16 +673,7 @@ public class LlmProviderRegistry {
      * 不继承 default-chat-provider / default-embedding-provider：三者语义不同。
      */
     private String resolveDefaultVisionProviderId() {
-        if (globalSettingRepository != null) {
-            String fromDb = globalSettingRepository.findById(LlmGlobalSettingEntity.SINGLETON_ID)
-                .map(LlmGlobalSettingEntity::getDefaultVisionProviderId)
-                .filter(id -> !isBlank(id))
-                .orElse(null);
-            if (!isBlank(fromDb)) {
-                return fromDb;
-            }
-        }
-        return properties.getDefaultVisionProvider();
+        return modelPolicy.resolveDefaultVisionProviderId();
     }
 
     /**
@@ -728,7 +681,7 @@ public class LlmProviderRegistry {
      * 绑定每次现查数据库，改绑定立即生效，不做进程内缓存。
      */
     private String resolveChatProviderIdForCurrentUser() {
-        return resolveChatProviderIdForUser(currentUserId());
+        return modelPolicy.resolveChatProviderIdForCurrentUser();
     }
 
     /**
@@ -738,103 +691,23 @@ public class LlmProviderRegistry {
      * 免费档路由 / 授权档路由优先，之后才是用户绑定和全局默认。</p>
      */
     public String resolveChatProviderIdForUser(Long userId) {
-        if (userId != null && aiUserTierResolver != null
-            && aiUserTierResolver.isFreeTier(userId)) {
-            String freeProvider = properties.getTier().getFreeTextProvider();
-            if (!isBlank(freeProvider) && isProviderUsable(freeProvider)) {
-                return freeProvider;
-            }
-        }
-        if (userId != null && aiUserTierResolver != null
-            && aiUserTierResolver.isAuthorizedTier(userId)) {
-            return resolveDefaultChatProviderId();
-        }
-        if (userId != null && userModelOverrideRepository != null) {
-            String override = userModelOverrideRepository
-                .findByUserIdAndModality(userId, UserModelOverrideEntity.TEXT)
-                .map(UserModelOverrideEntity::getProviderId)
-                .filter(id -> !isBlank(id))
-                .orElse(null);
-            if (override != null) {
-                if (isProviderUsable(override)) {
-                    return override;
-                }
-                log.warn("用户 {} 的文字模型绑定 {} 不可用，回退全局默认", userId, override);
-            }
-        }
-        return resolveDefaultChatProviderId();
+        return modelPolicy.resolveChatProviderIdForUser(userId);
     }
 
     /**
      * 当前用户的识图 Provider：档位路由优先，之后是用户绑定（VISION）与全局默认识图。
      */
     private String resolveVisionProviderIdForCurrentUser() {
-        return resolveVisionProviderIdForUser(currentUserId());
+        return modelPolicy.resolveVisionProviderIdForCurrentUser();
     }
 
     private String resolveVisionProviderIdForCurrentUser(String explicitProviderId) {
-        return resolveVisionProviderIdForUser(currentUserId(), explicitProviderId);
+        return modelPolicy.resolveVisionProviderIdForCurrentUser(explicitProviderId);
     }
 
     /** 解析指定用户实际使用的识图 Provider；路由顺序与当前调用上下文一致。 */
     public String resolveVisionProviderIdForUser(Long userId) {
-        return resolveVisionProviderIdForUser(userId, null);
-    }
-
-    private String resolveVisionProviderIdForUser(Long userId, String explicitProviderId) {
-        if (userId != null && aiUserTierResolver != null
-            && aiUserTierResolver.isFreeTier(userId)) {
-            String freeProvider = properties.getTier().getFreeVisionProvider();
-            if (!isBlank(freeProvider) && isVisionProviderUsable(freeProvider)) {
-                return freeProvider;
-            }
-        }
-        if (userId != null && aiUserTierResolver != null
-            && aiUserTierResolver.isAuthorizedTier(userId)) {
-            return resolveDefaultVisionProviderId();
-        }
-        if (userId != null && userModelOverrideRepository != null) {
-            String override = userModelOverrideRepository
-                .findByUserIdAndModality(userId, UserModelOverrideEntity.VISION)
-                .map(UserModelOverrideEntity::getProviderId)
-                .filter(id -> !isBlank(id))
-                .orElse(null);
-            if (override != null) {
-                if (isVisionProviderUsable(override)) {
-                    return override;
-                }
-                log.warn("用户 {} 的识图模型绑定 {} 不可用，回退全局默认", userId, override);
-            }
-        }
-        if (!isBlank(explicitProviderId) && isVisionProviderUsable(explicitProviderId)) {
-            return explicitProviderId;
-        }
-        return resolveDefaultVisionProviderId();
-    }
-
-    private Long currentUserId() {
-        AiCallContextHolder.AiCallContext context = AiCallContextHolder.get();
-        return context == null ? null : context.userId();
-    }
-
-    private boolean isProviderUsable(String providerId) {
-        if (providerRepository == null) {
-            return properties.getProviders().containsKey(providerId);
-        }
-        return providerRepository.findById(providerId)
-            .map(LlmProviderEntity::isEnabled)
-            .orElse(false);
-    }
-
-    private boolean isVisionProviderUsable(String providerId) {
-        if (providerRepository == null) {
-            ProviderConfig config = properties.getProviders().get(providerId);
-            return config != null && Boolean.TRUE.equals(config.getSupportsVision());
-        }
-        return providerRepository.findById(providerId)
-            .filter(LlmProviderEntity::isEnabled)
-            .map(LlmProviderEntity::isSupportsVision)
-            .orElse(false);
+        return modelPolicy.resolveVisionProviderIdForUser(userId);
     }
 
     /**
@@ -842,18 +715,7 @@ public class LlmProviderRegistry {
      * 而不是把图片发给文本模型后拿厂商 400。
      */
     private void assertVisionCapable(String providerId) {
-        ProviderSnapshot snapshot;
-        try {
-            snapshot = loadProviderOrThrow(providerId);
-        } catch (IllegalArgumentException e) {
-            throw new BusinessException(ErrorCode.VISION_PROVIDER_NOT_CONFIGURED,
-                "识图 Provider '" + providerId + "' 不存在或已禁用，请在「设置 → 模型 Provider」中检查");
-        }
-        if (!snapshot.supportsVision()) {
-            throw new BusinessException(ErrorCode.VISION_PROVIDER_NOT_CONFIGURED,
-                "Provider '" + providerId + "' 的模型 '" + snapshot.model()
-                    + "' 未标记为支持图片输入，请更换为视觉模型并勾选「支持图片输入」");
-        }
+        modelPolicy.assertVisionCapable(providerId);
     }
 
     private ProviderSnapshot loadProviderOrThrow(String providerId) {

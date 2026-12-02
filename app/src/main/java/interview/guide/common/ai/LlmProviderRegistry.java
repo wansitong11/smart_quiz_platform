@@ -13,6 +13,8 @@ import interview.guide.modules.llmprovider.repository.LlmGlobalSettingRepository
 import interview.guide.modules.llmprovider.repository.LlmProviderRepository;
 import interview.guide.modules.llmprovider.repository.UserModelOverrideRepository;
 import interview.guide.modules.llmprovider.service.ApiKeyEncryptionService;
+import interview.guide.modules.llmprovider.service.LlmProviderCatalog;
+import interview.guide.modules.llmprovider.service.LlmProviderCatalog.ProviderSnapshot;
 import io.micrometer.observation.ObservationRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -60,7 +62,7 @@ public class LlmProviderRegistry {
     private final LlmProviderRepository providerRepository;
     private final LlmGlobalSettingRepository globalSettingRepository;
     private final UserModelOverrideRepository userModelOverrideRepository;
-    private final ApiKeyEncryptionService encryptionService;
+    private final LlmProviderCatalog catalog;
 
     private final ToolCallingManager toolCallingManager;
     private final ObservationRegistry observationRegistry;
@@ -94,7 +96,7 @@ public class LlmProviderRegistry {
         this.providerRepository = providerRepository;
         this.globalSettingRepository = globalSettingRepository;
         this.userModelOverrideRepository = userModelOverrideRepository;
-        this.encryptionService = encryptionService;
+        this.catalog = new LlmProviderCatalog(properties, providerRepository, encryptionService);
         this.toolCallingManager = toolCallingManager;
         this.observationRegistry = observationRegistry;
         this.interviewSkillsToolCallback = interviewSkillsToolCallback;
@@ -855,44 +857,7 @@ public class LlmProviderRegistry {
     }
 
     private ProviderSnapshot loadProviderOrThrow(String providerId) {
-        if (providerRepository == null) {
-            return loadProviderFromPropertiesOrThrow(providerId);
-        }
-        LlmProviderEntity entity = providerRepository.findById(providerId)
-            .filter(LlmProviderEntity::isEnabled)
-            .orElseThrow(() -> new IllegalArgumentException("Unknown LLM provider: " + providerId));
-        return new ProviderSnapshot(
-            entity.getId(),
-            entity.getBaseUrl(),
-            encryptionService.decrypt(entity.getApiKeyNonce(), entity.getApiKeyCiphertext()),
-            entity.getModel(),
-            entity.getEmbeddingModel(),
-            entity.getEmbeddingDimensions(),
-            entity.isSupportsEmbedding(),
-            entity.isSupportsVision(),
-            entity.getTemperature()
-        );
-    }
-
-    private ProviderSnapshot loadProviderFromPropertiesOrThrow(String providerId) {
-        ProviderConfig config = properties.getProviders().get(providerId);
-        if (config == null) {
-            log.error("[LlmProviderRegistry] Provider config not found: {}", providerId);
-            throw new IllegalArgumentException("Unknown LLM provider: " + providerId);
-        }
-        boolean supportsEmbedding = Boolean.TRUE.equals(config.getSupportsEmbedding())
-            || !isBlank(config.getEmbeddingModel());
-        return new ProviderSnapshot(
-            providerId,
-            config.getBaseUrl(),
-            config.getApiKey(),
-            config.getModel(),
-            config.getEmbeddingModel(),
-            config.getEmbeddingDimensions(),
-            supportsEmbedding,
-            Boolean.TRUE.equals(config.getSupportsVision()),
-            config.getTemperature()
-        );
+        return catalog.loadProviderOrThrow(providerId);
     }
 
     private boolean isBlank(String value) {
@@ -927,16 +892,4 @@ public class LlmProviderRegistry {
             || lower.startsWith("ernie");
     }
 
-    private record ProviderSnapshot(
-        String id,
-        String baseUrl,
-        String apiKey,
-        String model,
-        String embeddingModel,
-        Integer embeddingDimensions,
-        boolean supportsEmbedding,
-        boolean supportsVision,
-        Double temperature
-    ) {
-    }
 }

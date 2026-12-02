@@ -1,5 +1,7 @@
 package interview.guide.modules.knowledgebase.service;
 
+import interview.guide.modules.llmprovider.service.ChatClientFactory;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -222,8 +224,8 @@ class RagRelevanceEvaluationTest {
     List<LlmGlobalSettingEntity> settings = jdbc.query("SELECT * FROM llm_global_setting WHERE id=1",
         new BeanPropertyRowMapper<>(LlmGlobalSettingEntity.class));
     when(globals.findById(1L)).thenReturn(settings.stream().findFirst());
-    registry = new LlmProviderRegistry(providerProperties, providers, globals, null, encryption,
-        null, null, null, null, meter);
+    registry = new LlmProviderRegistry(new ChatClientFactory(providerProperties, providers, globals,
+        null, encryption, null, null, null, null, meter));
     report.put("chatProvider", registry.getDefaultChatProviderId());
     report.put("chatModel", registry.getDefaultChatModelName());
     report.put("embeddingProvider", registry.getDefaultEmbeddingProviderId());

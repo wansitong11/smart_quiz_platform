@@ -1,5 +1,7 @@
 package interview.guide.common.ai;
 
+import interview.guide.modules.llmprovider.service.ChatClientFactory;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
@@ -45,7 +47,7 @@ class RagShortTextClientTest {
     properties.setDefaultProvider("authorized");
     properties.getTier().setFreeTextProvider("free");
     properties.setProviders(Map.of("free", config, "authorized", config, "requested", config));
-    var registry = new LlmProviderRegistry(properties, null, null, null);
+    var registry = new LlmProviderRegistry(new ChatClientFactory(properties, null, null, null));
     var tier = mock(AiUserTierResolver.class);
     registry.setAiUserTierResolver(tier);
     AiCallContextHolder.set(new AiCallContextHolder.AiCallContext(7L, AiFeature.KB_QA,
@@ -85,7 +87,7 @@ class RagShortTextClientTest {
       config.setModel("qwen-test");
       properties.setProviders(Map.of("dashscope-test", config));
       properties.setDefaultProvider("dashscope-test");
-      var registry = new LlmProviderRegistry(properties, null, null, null);
+      var registry = new LlmProviderRegistry(new ChatClientFactory(properties, null, null, null));
       var limits = new LlmProviderRegistry.ShortTextOptions(Duration.ofSeconds(2), 256);
       var client = registry.getChatClientOrDefault(null, limits);
       assertThat(client).isSameAs(registry.getChatClientOrDefault("dashscope-test", limits));

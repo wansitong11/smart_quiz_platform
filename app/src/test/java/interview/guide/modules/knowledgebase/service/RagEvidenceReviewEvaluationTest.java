@@ -1,5 +1,7 @@
 package interview.guide.modules.knowledgebase.service;
 
+import interview.guide.modules.llmprovider.service.ChatClientFactory;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
@@ -357,7 +359,8 @@ class RagEvidenceReviewEvaluationTest {
       @Override
       public EmbeddingModel wrapEmbedding(EmbeddingModel delegate, String providerId, String model) { return delegate; }
     };
-    return new LlmProviderRegistry(properties, providers, globals, null, encryption, null, null, null, null, meter);
+    return new LlmProviderRegistry(new ChatClientFactory(properties, providers, globals, null,
+        encryption, null, null, null, null, meter));
   }
 
   private final class CaptureAdvisor implements CallAdvisor, StreamAdvisor {

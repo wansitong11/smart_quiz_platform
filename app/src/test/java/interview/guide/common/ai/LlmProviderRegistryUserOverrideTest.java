@@ -9,6 +9,7 @@ import interview.guide.modules.llmprovider.repository.LlmGlobalSettingRepository
 import interview.guide.modules.llmprovider.repository.LlmProviderRepository;
 import interview.guide.modules.llmprovider.repository.UserModelOverrideRepository;
 import interview.guide.modules.llmprovider.service.ApiKeyEncryptionService;
+import interview.guide.modules.llmprovider.service.ChatClientFactory;
 import java.util.Optional;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,7 +18,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.when;
@@ -43,9 +43,9 @@ class LlmProviderRegistryUserOverrideTest {
 
   @BeforeEach
   void setUp() {
-    registry = new LlmProviderRegistry(properties, providerRepository,
+    registry = new LlmProviderRegistry(new ChatClientFactory(properties, providerRepository,
         globalSettingRepository, userModelOverrideRepository, encryptionService,
-        null, null, null, null, null);
+        null, null, null, null, null));
     registry.setAiUserTierResolver(tierResolver);
     AiCallContextHolder.set(new AiCallContext(
         7L, AiFeature.KB_QA, "test", "req", "op", "SYNC"));
@@ -64,8 +64,7 @@ class LlmProviderRegistryUserOverrideTest {
     when(providerRepository.findById("p-user"))
         .thenReturn(Optional.of(provider("p-user", false, true)));
 
-    String resolved = ReflectionTestUtils.invokeMethod(
-        registry, "resolveChatProviderIdForCurrentUser");
+    String resolved = registry.getCurrentUserChatProviderId();
 
     assertThat(resolved).isEqualTo("p-user");
   }
@@ -77,8 +76,7 @@ class LlmProviderRegistryUserOverrideTest {
     when(globalSettingRepository.findById(LlmGlobalSettingEntity.SINGLETON_ID))
         .thenReturn(Optional.of(globalSetting("p-global", "p-vglobal")));
 
-    String resolved = ReflectionTestUtils.invokeMethod(
-        registry, "resolveChatProviderIdForCurrentUser");
+    String resolved = registry.getCurrentUserChatProviderId();
 
     assertThat(resolved).isEqualTo("p-global");
   }
@@ -93,8 +91,7 @@ class LlmProviderRegistryUserOverrideTest {
     when(globalSettingRepository.findById(LlmGlobalSettingEntity.SINGLETON_ID))
         .thenReturn(Optional.of(globalSetting("p-global", "p-vglobal")));
 
-    String resolved = ReflectionTestUtils.invokeMethod(
-        registry, "resolveChatProviderIdForCurrentUser");
+    String resolved = registry.getCurrentUserChatProviderId();
 
     assertThat(resolved).isEqualTo("p-global");
   }
@@ -107,8 +104,7 @@ class LlmProviderRegistryUserOverrideTest {
     when(providerRepository.findById("p-vuser"))
         .thenReturn(Optional.of(provider("p-vuser", true, true)));
 
-    String resolved = ReflectionTestUtils.invokeMethod(
-        registry, "resolveVisionProviderIdForCurrentUser");
+    String resolved = registry.getCurrentUserVisionProviderId();
 
     assertThat(resolved).isEqualTo("p-vuser");
   }
@@ -131,8 +127,7 @@ class LlmProviderRegistryUserOverrideTest {
     when(globalSettingRepository.findById(LlmGlobalSettingEntity.SINGLETON_ID))
         .thenReturn(Optional.of(globalSetting("p-global", "p-vglobal")));
 
-    String resolved = ReflectionTestUtils.invokeMethod(
-        registry, "resolveChatProviderIdForCurrentUser");
+    String resolved = registry.getCurrentUserChatProviderId();
 
     assertThat(resolved).isEqualTo("p-global");
   }
@@ -144,8 +139,7 @@ class LlmProviderRegistryUserOverrideTest {
     when(globalSettingRepository.findById(LlmGlobalSettingEntity.SINGLETON_ID))
         .thenReturn(Optional.of(globalSetting("p-global", "p-vglobal")));
 
-    String resolved = ReflectionTestUtils.invokeMethod(
-        registry, "resolveVisionProviderIdForCurrentUser");
+    String resolved = registry.getCurrentUserVisionProviderId();
 
     assertThat(resolved).isEqualTo("p-vglobal");
   }

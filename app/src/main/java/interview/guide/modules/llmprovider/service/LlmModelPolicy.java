@@ -3,33 +3,20 @@ package interview.guide.modules.llmprovider.service;
 import interview.guide.common.ai.AiCallContextHolder;
 import interview.guide.common.ai.AiUserTierResolver;
 import interview.guide.common.config.LlmProviderProperties;
-import interview.guide.common.config.LlmProviderProperties.ProviderConfig;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.modules.llmprovider.model.LlmGlobalSettingEntity;
-import interview.guide.modules.llmprovider.model.LlmProviderEntity;
 import interview.guide.modules.llmprovider.model.UserModelOverrideEntity;
-import interview.guide.modules.llmprovider.repository.LlmGlobalSettingRepository;
-import interview.guide.modules.llmprovider.repository.LlmProviderRepository;
-import interview.guide.modules.llmprovider.repository.UserModelOverrideRepository;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
 public class LlmModelPolicy {
   private final LlmProviderProperties properties;
-  private final LlmProviderRepository providers;
-  private final LlmGlobalSettingRepository settings;
-  private final UserModelOverrideRepository overrides;
   private final LlmProviderCatalog catalog;
   private AiUserTierResolver tierResolver;
 
-  public LlmModelPolicy(LlmProviderProperties properties, LlmProviderRepository providers,
-      LlmGlobalSettingRepository settings, UserModelOverrideRepository overrides,
-      LlmProviderCatalog catalog) {
+  public LlmModelPolicy(LlmProviderProperties properties, LlmProviderCatalog catalog) {
     this.properties = properties;
-    this.providers = providers;
-    this.settings = settings;
-    this.overrides = overrides;
     this.catalog = catalog;
   }
 
@@ -41,7 +28,7 @@ public class LlmModelPolicy {
     Long userId = currentUserId();
     if (userId != null && tierResolver != null && tierResolver.isFreeTier(userId)) {
       String freeProvider = properties.getTier().getFreeTextProvider();
-      if (!isBlank(freeProvider) && isProviderUsable(freeProvider)) {
+      if (!isBlank(freeProvider) && catalog.isProviderUsable(freeProvider)) {
         return freeProvider;
       }
     }
@@ -55,20 +42,13 @@ public class LlmModelPolicy {
   }
 
   public String resolveDefaultChatProviderId() {
-    if (settings == null) {
-      return properties.getDefaultProvider();
-    }
-    return settings.findById(LlmGlobalSettingEntity.SINGLETON_ID)
+    return catalog.globalSettings()
         .map(LlmGlobalSettingEntity::getDefaultChatProviderId)
         .filter(id -> !isBlank(id)).orElse(properties.getDefaultProvider());
   }
 
   public String resolveDefaultEmbeddingProviderId() {
-    if (settings == null) {
-      return !isBlank(properties.getDefaultEmbeddingProvider())
-          ? properties.getDefaultEmbeddingProvider() : properties.getDefaultProvider();
-    }
-    return settings.findById(LlmGlobalSettingEntity.SINGLETON_ID)
+    return catalog.globalSettings()
         .map(LlmGlobalSettingEntity::getDefaultEmbeddingProviderId)
         .filter(id -> !isBlank(id))
         .orElseGet(() -> !isBlank(properties.getDefaultEmbeddingProvider())
@@ -76,15 +56,8 @@ public class LlmModelPolicy {
   }
 
   public String resolveDefaultVisionProviderId() {
-    if (settings != null) {
-      String fromDb = settings.findById(LlmGlobalSettingEntity.SINGLETON_ID)
-          .map(LlmGlobalSettingEntity::getDefaultVisionProviderId)
-          .filter(id -> !isBlank(id)).orElse(null);
-      if (!isBlank(fromDb)) {
-        return fromDb;
-      }
-    }
-    return properties.getDefaultVisionProvider();
+    return catalog.globalSettings().map(LlmGlobalSettingEntity::getDefaultVisionProviderId)
+        .filter(id -> !isBlank(id)).orElseGet(properties::getDefaultVisionProvider);
   }
 
   public String resolveChatProviderIdForCurrentUser() {
@@ -94,18 +67,18 @@ public class LlmModelPolicy {
   public String resolveChatProviderIdForUser(Long userId) {
     if (userId != null && tierResolver != null && tierResolver.isFreeTier(userId)) {
       String freeProvider = properties.getTier().getFreeTextProvider();
-      if (!isBlank(freeProvider) && isProviderUsable(freeProvider)) {
+      if (!isBlank(freeProvider) && catalog.isProviderUsable(freeProvider)) {
         return freeProvider;
       }
     }
     if (userId != null && tierResolver != null && tierResolver.isAuthorizedTier(userId)) {
       return resolveDefaultChatProviderId();
     }
-    if (userId != null && overrides != null) {
-      String override = overrides.findByUserIdAndModality(userId, UserModelOverrideEntity.TEXT)
-          .map(UserModelOverrideEntity::getProviderId).filter(id -> !isBlank(id)).orElse(null);
+    if (userId != null) {
+      String override = catalog.userOverride(userId, UserModelOverrideEntity.TEXT)
+          .filter(id -> !isBlank(id)).orElse(null);
       if (override != null) {
-        if (isProviderUsable(override)) {
+        if (catalog.isProviderUsable(override)) {
           return override;
         }
         log.warn("用户 {} 的文字模型绑定 {} 不可用，回退全局默认", userId, override);
@@ -129,24 +102,24 @@ public class LlmModelPolicy {
   private String resolveVisionProviderIdForUser(Long userId, String explicitProviderId) {
     if (userId != null && tierResolver != null && tierResolver.isFreeTier(userId)) {
       String freeProvider = properties.getTier().getFreeVisionProvider();
-      if (!isBlank(freeProvider) && isVisionProviderUsable(freeProvider)) {
+      if (!isBlank(freeProvider) && catalog.isVisionProviderUsable(freeProvider)) {
         return freeProvider;
       }
     }
     if (userId != null && tierResolver != null && tierResolver.isAuthorizedTier(userId)) {
       return resolveDefaultVisionProviderId();
     }
-    if (userId != null && overrides != null) {
-      String override = overrides.findByUserIdAndModality(userId, UserModelOverrideEntity.VISION)
-          .map(UserModelOverrideEntity::getProviderId).filter(id -> !isBlank(id)).orElse(null);
+    if (userId != null) {
+      String override = catalog.userOverride(userId, UserModelOverrideEntity.VISION)
+          .filter(id -> !isBlank(id)).orElse(null);
       if (override != null) {
-        if (isVisionProviderUsable(override)) {
+        if (catalog.isVisionProviderUsable(override)) {
           return override;
         }
         log.warn("用户 {} 的识图模型绑定 {} 不可用，回退全局默认", userId, override);
       }
     }
-    if (!isBlank(explicitProviderId) && isVisionProviderUsable(explicitProviderId)) {
+    if (!isBlank(explicitProviderId) && catalog.isVisionProviderUsable(explicitProviderId)) {
       return explicitProviderId;
     }
     return resolveDefaultVisionProviderId();
@@ -155,22 +128,6 @@ public class LlmModelPolicy {
   private Long currentUserId() {
     AiCallContextHolder.AiCallContext context = AiCallContextHolder.get();
     return context == null ? null : context.userId();
-  }
-
-  private boolean isProviderUsable(String providerId) {
-    if (providers == null) {
-      return properties.getProviders().containsKey(providerId);
-    }
-    return providers.findById(providerId).map(LlmProviderEntity::isEnabled).orElse(false);
-  }
-
-  private boolean isVisionProviderUsable(String providerId) {
-    if (providers == null) {
-      ProviderConfig config = properties.getProviders().get(providerId);
-      return config != null && Boolean.TRUE.equals(config.getSupportsVision());
-    }
-    return providers.findById(providerId).filter(LlmProviderEntity::isEnabled)
-        .map(LlmProviderEntity::isSupportsVision).orElse(false);
   }
 
   public void assertVisionCapable(String providerId) {

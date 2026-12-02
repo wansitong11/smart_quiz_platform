@@ -92,9 +92,9 @@ public class ChatClientFactory implements ChatClientProvider {
             @Autowired(required = false) ChatMemory chatMemory,
             @Autowired(required = false) AiCallMeter aiCallMeter) {
         this.properties = properties;
-        this.catalog = new LlmProviderCatalog(properties, providerRepository, encryptionService);
-        this.modelPolicy = new LlmModelPolicy(properties, providerRepository,
-            globalSettingRepository, userModelOverrideRepository, catalog);
+        this.catalog = new LlmProviderCatalog(properties, providerRepository,
+            globalSettingRepository, userModelOverrideRepository, encryptionService);
+        this.modelPolicy = new LlmModelPolicy(properties, catalog);
         this.toolCallingManager = toolCallingManager;
         this.observationRegistry = observationRegistry;
         this.interviewSkillsToolCallback = interviewSkillsToolCallback;

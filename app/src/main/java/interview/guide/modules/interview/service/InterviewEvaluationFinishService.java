@@ -39,7 +39,8 @@ public class InterviewEvaluationFinishService {
         || report.totalQuestions() != session.getTotalQuestions()
         || report.questionDetails().size() != report.totalQuestions()
         || report.questionDetails().stream().anyMatch(item -> item == null
-            || item.question() == null || item.question().isBlank())
+            || item.question() == null || item.question().isBlank()
+            || item.questionIndex() < 0 || item.questionIndex() >= report.totalQuestions())
         || report.questionDetails().stream().map(InterviewReportDTO.QuestionEvaluation::questionIndex)
             .distinct().count() != report.totalQuestions()) {
       throw new BusinessException(ErrorCode.INTERVIEW_EVALUATION_FAILED, "批改结果不完整，请重新触发");

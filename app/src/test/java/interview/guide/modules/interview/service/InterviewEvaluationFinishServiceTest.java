@@ -30,6 +30,22 @@ class InterviewEvaluationFinishServiceTest {
   private final InterviewReportDTO report = mock(InterviewReportDTO.class);
 
   @Test
+  @DisplayName("题号超出会话范围时拒绝完成评分")
+  void outOfRangeQuestionCannotComplete() {
+    when(sessions.findBySessionIdForUpdate("session")).thenReturn(Optional.of(processing()));
+    when(report.totalQuestions()).thenReturn(1);
+    InterviewReportDTO.QuestionEvaluation question = mock(InterviewReportDTO.QuestionEvaluation.class);
+    when(question.question()).thenReturn("题目");
+    when(question.questionIndex()).thenReturn(1);
+    when(report.questionDetails()).thenReturn(List.of(question));
+
+    assertThatThrownBy(() -> service.finish("session", "attempt", report))
+        .isInstanceOf(BusinessException.class);
+    verify(persistence, never()).saveReport("session", report);
+    verify(wrongQuestions, never()).recordAttemptResults("session");
+  }
+
+  @Test
   @DisplayName("旧执行不能覆盖当前评分")
   void staleAttemptCannotWrite() {
     when(sessions.findBySessionIdForUpdate("session")).thenReturn(Optional.of(processing()));

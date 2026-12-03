@@ -36,7 +36,7 @@ jobs:
 
       - name: Run backend tests
         env:
-          SPRING_AI_OPENAI_API_KEY: test-placeholder
+          SPRING_AI_OPENAI_API_KEY: test-only-key
         run: ./gradlew :app:test --no-daemon
 
   frontend:

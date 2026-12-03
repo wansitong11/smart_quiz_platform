@@ -13,6 +13,7 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.infrastructure.file.FileStorageService;
 import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.resume.model.PaperInputFileEntity;
 import interview.guide.modules.resume.repository.PaperInputFileRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import java.util.List;
@@ -22,6 +23,32 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class PaperOriginalUploadServiceTest {
+  @Test
+  @DisplayName("重传内容不匹配时不能接管或上传")
+  void differentContentCannotTakeOver() {
+    ResumeRepository papers = mock(ResumeRepository.class);
+    PaperInputFileRepository files = mock(PaperInputFileRepository.class);
+    FileStorageService storage = mock(FileStorageService.class);
+    JdbcTemplate jdbc = mock(JdbcTemplate.class);
+    TransactionalExecutor transactions = new TransactionalExecutor();
+    PracticePaperEntity current = new PracticePaperEntity();
+    current.setOwnerId(42L);
+    current.setInputTaskId("task");
+    current.setInputUploadStatus("UPLOAD_PREPARING");
+    when(papers.findByIdForUpdate(1L)).thenReturn(Optional.of(current));
+    PaperInputFileEntity file = new PaperInputFileEntity();
+    file.setStorageKey("key");
+    when(files.findByPaperIdOrderBySeqAsc(1L)).thenReturn(List.of(file));
+    when(storage.sha256Hex(any())).thenReturn("different");
+    var service = new PaperOriginalUploadService(papers, files, storage, jdbc, transactions);
+    var part = new PaperOriginalUploadService.UploadPart("paper.pdf", "application/pdf", new byte[] {1});
+
+    assertThatThrownBy(() -> service.takeOver(1L, 42L, List.of(part)))
+        .isInstanceOf(BusinessException.class);
+    verify(storage, never()).uploadBytesAtKey(anyString(), any(), anyString(), anyString());
+    verify(papers, never()).save(any());
+  }
+
   @Test
   @DisplayName("旧上传代次不能将原文件标记为就绪")
   void staleUploadCannotPublish() {

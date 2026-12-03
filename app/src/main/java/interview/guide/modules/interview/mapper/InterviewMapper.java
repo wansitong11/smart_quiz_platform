@@ -1,4 +1,4 @@
-package interview.guide.infrastructure.mapper;
+package interview.guide.modules.interview.mapper;
 
 import interview.guide.modules.interview.model.PracticeAnswerEntity;
 import interview.guide.modules.interview.model.InterviewDetailDTO;

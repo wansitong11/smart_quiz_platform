@@ -7,7 +7,7 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.evaluation.StudentFacingFeedbackSanitizer;
 import interview.guide.infrastructure.export.PdfExportService;
-import interview.guide.infrastructure.mapper.InterviewMapper;
+import interview.guide.modules.interview.mapper.InterviewMapper;
 import interview.guide.modules.interview.model.PracticeAnswerEntity;
 import interview.guide.modules.interview.model.InterviewDetailDTO;
 import interview.guide.modules.interview.model.InterviewQuestionDTO;

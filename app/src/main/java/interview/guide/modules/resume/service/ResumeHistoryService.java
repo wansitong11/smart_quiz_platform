@@ -3,7 +3,7 @@ package interview.guide.modules.resume.service;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.export.PdfExportService;
-import interview.guide.infrastructure.mapper.InterviewMapper;
+import interview.guide.modules.interview.mapper.InterviewMapper;
 import interview.guide.modules.resume.mapper.ResumeMapper;
 import interview.guide.modules.interview.model.InterviewHistoryItemDTO;
 import interview.guide.modules.interview.service.InterviewPersistenceService;

@@ -1,7 +1,7 @@
 package interview.guide.modules.interview.service;
 
 import interview.guide.infrastructure.export.PdfExportService;
-import interview.guide.infrastructure.mapper.InterviewMapper;
+import interview.guide.modules.interview.mapper.InterviewMapper;
 import interview.guide.modules.interview.model.InterviewDetailDTO;
 import interview.guide.modules.interview.model.InterviewQuestionDTO;
 import interview.guide.modules.interview.model.PaperTree;

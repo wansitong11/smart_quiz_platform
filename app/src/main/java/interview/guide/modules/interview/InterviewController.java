@@ -18,7 +18,7 @@ import interview.guide.modules.interview.model.SessionListItemDTO;
 import interview.guide.modules.interview.model.SubmitAnswerRequest;
 import interview.guide.modules.interview.model.SubmitAnswerResponse;
 import interview.guide.modules.interview.service.InterviewHistoryService;
-import interview.guide.modules.interview.service.InterviewPersistenceService;
+import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.interview.service.InterviewSessionService;
 import interview.guide.modules.resume.service.PaperAttemptService;
 import io.swagger.v3.oas.annotations.tags.Tag;

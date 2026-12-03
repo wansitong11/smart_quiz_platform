@@ -1,4 +1,4 @@
-package interview.guide.modules.interview.model;
+package interview.guide.modules.practice.model;
 
 /**
  * 历史面试题目摘要（用于出题去重）

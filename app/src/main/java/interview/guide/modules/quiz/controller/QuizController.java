@@ -14,7 +14,7 @@ import interview.guide.modules.interview.model.InterviewDetailDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.interview.model.SessionListItemDTO;
 import interview.guide.modules.interview.service.InterviewHistoryService;
-import interview.guide.modules.interview.service.InterviewPersistenceService;
+import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.interview.service.InterviewSessionService;
 import interview.guide.modules.interview.skill.InterviewSkillService;
 import interview.guide.modules.quiz.model.QuizCatalogDTO;

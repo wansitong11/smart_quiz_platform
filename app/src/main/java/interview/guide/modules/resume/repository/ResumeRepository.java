@@ -1,5 +1,6 @@
 package interview.guide.modules.resume.repository;
 
+
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;

@@ -3,7 +3,7 @@ package interview.guide.modules.resume.service;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.file.FileStorageService;
-import interview.guide.modules.interview.service.InterviewPersistenceService;
+import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.resume.model.PaperPageEntity;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.repository.PaperPageRepository;

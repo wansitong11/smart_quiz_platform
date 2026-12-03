@@ -5,7 +5,7 @@ import interview.guide.common.async.StreamWorkerRegistry;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.interview.service.AnswerEvaluationService;
-import interview.guide.modules.interview.service.InterviewPersistenceService;
+import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.quiz.service.WrongQuestionBookService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

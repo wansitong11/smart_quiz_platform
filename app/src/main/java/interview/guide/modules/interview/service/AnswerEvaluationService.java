@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.common.ai.VisionRequestRejectedException;
 import interview.guide.common.evaluation.EvaluationReport;
 import interview.guide.common.evaluation.QaRecord;
@@ -8,7 +10,7 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.InterviewReportDTO;
+import interview.guide.modules.practice.model.InterviewReportDTO;
 import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.interview.skill.InterviewSkillService;
 import interview.guide.modules.interview.service.VisualQuestionEvaluationService.VisualGradeDTO;

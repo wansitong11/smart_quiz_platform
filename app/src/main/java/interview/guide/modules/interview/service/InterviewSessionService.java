@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.common.ai.AiCallContextHolder;
 import interview.guide.common.ai.AiCallContextHolder.AiCallContext;
 import interview.guide.common.ai.AiCostControl;
@@ -17,7 +19,7 @@ import interview.guide.modules.interview.listener.InterviewQuestionGenStreamProd
 import interview.guide.modules.interview.model.BatchSubmitAnswerRequest;
 import interview.guide.modules.interview.model.BatchSubmitAnswerResponse;
 import interview.guide.modules.interview.model.CreateInterviewRequest;
-import interview.guide.modules.interview.model.HistoricalQuestion;
+import interview.guide.modules.practice.model.HistoricalQuestion;
 import interview.guide.modules.practice.model.PracticeAnswerEntity;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;

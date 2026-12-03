@@ -1,4 +1,4 @@
-package interview.guide.modules.interview.service;
+package interview.guide.modules.practice.service;
 
 import interview.guide.modules.auth.security.OwnerScope;
 
@@ -6,16 +6,16 @@ import interview.guide.common.constant.CommonConstants.InterviewDefaults;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.interview.model.HistoricalQuestion;
+import interview.guide.modules.practice.model.HistoricalQuestion;
 import interview.guide.modules.practice.model.PracticeAnswerEntity;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.InterviewReportDTO;
+import interview.guide.modules.practice.model.InterviewReportDTO;
 import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.repository.InterviewAnswerRepository;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.practice.model.PracticePaperEntity;
-import interview.guide.modules.resume.repository.ResumeRepository;
+import interview.guide.modules.practice.port.PaperQueryPort;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -42,7 +42,7 @@ public class InterviewPersistenceService {
     
     private final InterviewSessionRepository sessionRepository;
     private final InterviewAnswerRepository answerRepository;
-    private final ResumeRepository resumeRepository;
+    private final PaperQueryPort resumeRepository;
     private final ObjectMapper objectMapper;
     
     /**

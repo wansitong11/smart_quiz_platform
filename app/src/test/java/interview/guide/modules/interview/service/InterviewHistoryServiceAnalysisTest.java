@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.infrastructure.export.PdfExportService;
 import interview.guide.modules.interview.mapper.InterviewMapper;
 import interview.guide.modules.interview.model.InterviewDetailDTO;

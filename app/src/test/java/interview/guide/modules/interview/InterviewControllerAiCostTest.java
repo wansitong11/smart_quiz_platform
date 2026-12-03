@@ -11,7 +11,7 @@ import interview.guide.modules.interview.model.BatchSubmitAnswerRequest;
 import interview.guide.modules.interview.model.SubmitAnswerResponse;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.interview.service.InterviewHistoryService;
-import interview.guide.modules.interview.service.InterviewPersistenceService;
+import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.interview.service.InterviewSessionService;
 import interview.guide.modules.resume.service.PaperAttemptService;
 import org.junit.jupiter.api.AfterEach;

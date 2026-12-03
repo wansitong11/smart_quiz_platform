@@ -1,14 +1,16 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.common.exception.BusinessException;
-import interview.guide.modules.interview.model.InterviewReportDTO;
+import interview.guide.modules.practice.model.InterviewReportDTO;
 import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.repository.InterviewAnswerRepository;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.practice.model.PracticePaperEntity;
-import interview.guide.modules.resume.repository.ResumeRepository;
+import interview.guide.modules.practice.port.PaperQueryPort;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -39,7 +41,7 @@ class InterviewPersistenceServiceTest {
   private InterviewAnswerRepository answerRepository;
 
   @Mock
-  private ResumeRepository resumeRepository;
+  private PaperQueryPort resumeRepository;
 
   private final ObjectMapper objectMapper = new ObjectMapper();
 

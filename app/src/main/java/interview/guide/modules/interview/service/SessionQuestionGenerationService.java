@@ -1,9 +1,11 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
-import interview.guide.modules.interview.model.HistoricalQuestion;
+import interview.guide.modules.practice.model.HistoricalQuestion;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO.SessionStatus;
 import interview.guide.modules.practice.model.PaperTree;

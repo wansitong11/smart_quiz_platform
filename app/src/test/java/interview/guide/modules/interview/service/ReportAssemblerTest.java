@@ -1,7 +1,7 @@
 package interview.guide.modules.interview.service;
 
 import interview.guide.common.evaluation.EvaluationReport;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.interview.model.InterviewReportDTO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

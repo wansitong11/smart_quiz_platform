@@ -1,7 +1,7 @@
 package interview.guide.modules.interview.repository;
 
-import interview.guide.modules.interview.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.PracticeSessionEntity.SessionStatus;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity.SessionStatus;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import jakarta.persistence.LockModeType;

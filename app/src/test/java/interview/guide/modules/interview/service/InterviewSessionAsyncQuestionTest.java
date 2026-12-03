@@ -7,7 +7,7 @@ import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.interview.listener.EvaluateStreamProducer;
 import interview.guide.modules.interview.listener.InterviewQuestionGenStreamProducer;
 import interview.guide.modules.interview.model.CreateInterviewRequest;
-import interview.guide.modules.interview.model.InterviewSessionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

@@ -2,8 +2,8 @@ package interview.guide.modules.interview.service;
 
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.modules.interview.model.HistoricalQuestion;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.interview.model.QuestionGenRequestSnapshot;
 import interview.guide.modules.interview.repository.InterviewSessionRepository;
 import org.junit.jupiter.api.DisplayName;

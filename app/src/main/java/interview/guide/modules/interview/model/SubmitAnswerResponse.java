@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.model;
 
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+
 /**
  * 提交答案响应
  */

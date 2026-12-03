@@ -36,7 +36,7 @@ import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.model.StemFigureVerdict;
 import interview.guide.modules.resume.model.StructurePreviewDTO;
 import interview.guide.modules.resume.log.PaperFlowLog;
-import interview.guide.modules.interview.model.PaperNode;
+import interview.guide.modules.practice.model.PaperNode;
 import interview.guide.modules.resume.repository.PaperPageRepository;
 import interview.guide.modules.resume.repository.PaperInputFileRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;

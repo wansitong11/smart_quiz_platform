@@ -10,7 +10,7 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.interview.model.HistoricalQuestion;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.interview.skill.InterviewSkillService;
 import interview.guide.modules.interview.skill.InterviewSkillService.CategoryDTO;
 import interview.guide.modules.interview.skill.InterviewSkillService.SkillDTO;

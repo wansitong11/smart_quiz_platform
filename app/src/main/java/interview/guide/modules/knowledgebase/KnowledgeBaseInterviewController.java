@@ -8,7 +8,7 @@ import interview.guide.common.ai.AiCostControl;
 import interview.guide.common.ai.AiCostEstimateInput;
 import interview.guide.common.ai.AiFeature;
 import interview.guide.common.result.Result;
-import interview.guide.modules.interview.model.InterviewSessionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.knowledgebase.model.CreateKnowledgeBaseInterviewRequest;
 import interview.guide.modules.knowledgebase.model.CreateKnowledgeBaseQuestionRequest;
 import interview.guide.modules.knowledgebase.model.GenerateKnowledgeBaseQuestionsRequest;

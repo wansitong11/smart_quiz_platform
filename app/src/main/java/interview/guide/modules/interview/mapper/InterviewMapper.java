@@ -1,11 +1,11 @@
 package interview.guide.modules.interview.mapper;
 
-import interview.guide.modules.interview.model.PracticeAnswerEntity;
+import interview.guide.modules.practice.model.PracticeAnswerEntity;
 import interview.guide.modules.interview.model.InterviewDetailDTO;
-import interview.guide.modules.interview.model.InterviewHistoryItemDTO;
+import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
 import interview.guide.modules.interview.model.InterviewReportDTO;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.PaperTree;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.PaperTree;
 import org.mapstruct.*;
 
 import java.util.List;

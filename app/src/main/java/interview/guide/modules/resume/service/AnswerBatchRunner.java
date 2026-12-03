@@ -4,7 +4,7 @@ import interview.guide.common.async.BoundedExecutor;
 import interview.guide.common.async.ExecutorRejectedException;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
-import interview.guide.modules.interview.model.AnswerKeyDTO;
+import interview.guide.modules.practice.model.AnswerKeyDTO;
 import interview.guide.modules.resume.log.PaperFlowLog;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;

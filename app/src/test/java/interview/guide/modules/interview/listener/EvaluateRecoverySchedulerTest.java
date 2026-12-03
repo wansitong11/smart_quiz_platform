@@ -3,7 +3,7 @@ package interview.guide.modules.interview.listener;
 import interview.guide.common.ai.AiCallContextHolder;
 import interview.guide.common.ai.AiFeature;
 import interview.guide.modules.interview.config.InterviewEvaluationRecoveryProperties;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.interview.repository.InterviewSessionRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;

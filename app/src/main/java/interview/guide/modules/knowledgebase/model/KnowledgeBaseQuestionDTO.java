@@ -3,7 +3,7 @@ package interview.guide.modules.knowledgebase.model;
 import java.time.LocalDateTime;
 import java.util.List;
 
-import interview.guide.modules.interview.model.InterviewQuestionDTO.QuestionOption;
+import interview.guide.modules.practice.model.InterviewQuestionDTO.QuestionOption;
 
 public record KnowledgeBaseQuestionDTO(
     Long id,

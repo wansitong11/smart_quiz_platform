@@ -5,7 +5,7 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.export.PdfExportService;
 import interview.guide.modules.interview.mapper.InterviewMapper;
 import interview.guide.modules.resume.mapper.ResumeMapper;
-import interview.guide.modules.interview.model.InterviewHistoryItemDTO;
+import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
 import interview.guide.modules.interview.service.InterviewPersistenceService;
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;

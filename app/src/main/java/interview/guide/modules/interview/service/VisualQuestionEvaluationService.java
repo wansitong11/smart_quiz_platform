@@ -9,7 +9,7 @@ import interview.guide.common.ai.VisionRetryPolicy;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.file.FileStorageService;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.resume.model.PaperAssetEntity;
 import interview.guide.modules.resume.model.PaperPageEntity;
 import interview.guide.modules.resume.repository.PaperPageRepository;

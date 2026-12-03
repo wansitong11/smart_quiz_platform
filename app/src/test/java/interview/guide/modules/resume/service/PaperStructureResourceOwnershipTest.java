@@ -5,7 +5,7 @@ import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.ai.StructuredOutputInvoker;
 import interview.guide.common.config.LlmProviderProperties;
 import interview.guide.common.transaction.TransactionalExecutor;
-import interview.guide.modules.interview.model.PaperNode;
+import interview.guide.modules.practice.model.PaperNode;
 import interview.guide.modules.resume.model.PageAssetGeometry;
 import interview.guide.modules.resume.model.PageRecognitionGeometrySnapshot;
 import interview.guide.modules.resume.model.PaperAssetEntity;

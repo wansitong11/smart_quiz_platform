@@ -1,6 +1,11 @@
 package interview.guide.modules.interview.model;
 
-import interview.guide.modules.interview.model.InterviewQuestionDTO.QuestionOption;
+import interview.guide.modules.practice.model.AnswerKeyDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.PaperNode;
+import interview.guide.modules.practice.model.PaperTree;
+
+import interview.guide.modules.practice.model.InterviewQuestionDTO.QuestionOption;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;

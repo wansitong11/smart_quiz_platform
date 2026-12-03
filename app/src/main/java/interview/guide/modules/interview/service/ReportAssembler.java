@@ -2,7 +2,7 @@ package interview.guide.modules.interview.service;
 
 import interview.guide.common.evaluation.EvaluationReport;
 import interview.guide.common.evaluation.StudentFacingFeedbackSanitizer;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.interview.model.InterviewReportDTO;
 import interview.guide.modules.interview.model.InterviewReportDTO.CategoryScore;
 import interview.guide.modules.interview.model.InterviewReportDTO.QuestionEvaluation;

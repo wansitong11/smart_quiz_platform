@@ -6,7 +6,7 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.file.FileHashService;
 import interview.guide.modules.resume.mapper.ResumeMapper;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;

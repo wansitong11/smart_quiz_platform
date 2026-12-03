@@ -2,9 +2,9 @@ package interview.guide.modules.resume.service;
 
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
-import interview.guide.modules.interview.model.AnswerKeyDTO;
-import interview.guide.modules.interview.model.AnswerKeyDTO.AnswerCandidate;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.AnswerKeyDTO;
+import interview.guide.modules.practice.model.AnswerKeyDTO.AnswerCandidate;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import org.springframework.stereotype.Component;
 
 import java.util.ArrayList;

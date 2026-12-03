@@ -1,6 +1,6 @@
 package interview.guide.modules.resume.service;
 
-import interview.guide.modules.interview.model.AnswerKeyDTO;
+import interview.guide.modules.practice.model.AnswerKeyDTO;
 import interview.guide.modules.resume.service.BlockTreeDTO.BlockNodeDTO;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

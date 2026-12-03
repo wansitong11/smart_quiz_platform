@@ -1,7 +1,7 @@
 package interview.guide.modules.interview.repository;
 
-import interview.guide.modules.interview.model.PracticeAnswerEntity;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.PracticeAnswerEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 

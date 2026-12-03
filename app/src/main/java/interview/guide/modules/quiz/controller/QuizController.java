@@ -11,7 +11,7 @@ import interview.guide.common.result.Result;
 import interview.guide.modules.interview.model.BatchSubmitAnswerRequest;
 import interview.guide.modules.interview.model.BatchSubmitAnswerResponse;
 import interview.guide.modules.interview.model.InterviewDetailDTO;
-import interview.guide.modules.interview.model.InterviewSessionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.interview.model.SessionListItemDTO;
 import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.interview.service.InterviewPersistenceService;

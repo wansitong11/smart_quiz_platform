@@ -4,7 +4,7 @@ import interview.guide.common.async.BoundedExecutor;
 import interview.guide.common.async.TestBoundedExecutor;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
-import interview.guide.modules.interview.model.AnswerKeyDTO;
+import interview.guide.modules.practice.model.AnswerKeyDTO;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

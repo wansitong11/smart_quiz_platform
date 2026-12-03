@@ -1,7 +1,7 @@
 package interview.guide.modules.interview.listener;
 
 import interview.guide.common.exception.BusinessException;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

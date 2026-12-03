@@ -1,8 +1,8 @@
 package interview.guide.modules.interview.service;
 
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.PaperNode;
-import interview.guide.modules.interview.model.PaperTree;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.PaperNode;
+import interview.guide.modules.practice.model.PaperTree;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

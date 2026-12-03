@@ -2,7 +2,7 @@ package interview.guide.modules.quiz.service;
 
 import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.ai.StructuredOutputInvoker;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.interview.service.InterviewPersistenceService;
 import interview.guide.modules.quiz.config.QuizProperties;
 import interview.guide.modules.quiz.model.GeneratedPaperDTO;

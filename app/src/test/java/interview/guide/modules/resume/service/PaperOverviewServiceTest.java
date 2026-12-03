@@ -2,9 +2,9 @@ package interview.guide.modules.resume.service;
 
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.InterviewQuestionDTO.QuestionOption;
-import interview.guide.modules.interview.model.PaperTree;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO.QuestionOption;
+import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.resume.model.PaperOverviewDTO;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.practice.model.RecognitionStatus;

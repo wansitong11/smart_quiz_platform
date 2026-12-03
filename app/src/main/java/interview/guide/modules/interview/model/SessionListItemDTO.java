@@ -1,7 +1,9 @@
 package interview.guide.modules.interview.model;
 
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.interview.model.PracticeSessionEntity.SessionStatus;
+import interview.guide.modules.practice.model.PracticeSessionEntity.SessionStatus;
 
 import java.time.LocalDateTime;
 

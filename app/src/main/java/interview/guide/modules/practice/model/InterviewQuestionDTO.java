@@ -1,4 +1,4 @@
-package interview.guide.modules.interview.model;
+package interview.guide.modules.practice.model;
 
 import interview.guide.common.ai.AnswerKeySupport;
 import java.util.List;

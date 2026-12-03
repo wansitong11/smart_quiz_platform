@@ -1,4 +1,4 @@
-package interview.guide.modules.interview.model;
+package interview.guide.modules.practice.model;
 
 import java.util.Locale;
 import java.util.stream.Collectors;

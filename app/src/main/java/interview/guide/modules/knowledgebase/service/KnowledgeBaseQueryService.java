@@ -70,6 +70,7 @@ public class KnowledgeBaseQueryService {
     private final KnowledgeBaseCountService countService;
     private final RagPromptRenderer prompts;
     private final RagRetriever retriever;
+    private final RagEvidenceService evidenceService;
     private final boolean rewriteEnabled;
     private final boolean mergeOriginalQuery;
     private final int shortQueryLength;
@@ -98,59 +99,25 @@ public class KnowledgeBaseQueryService {
     private static final String CONTEXT_TOO_LONG = "资料片段过长，当前无法完整提供上下文，请缩小检索范围或拆分资料。";
 
     private ResolvedScope authorizeScope(ResolvedScope scope) {
-        if (scope == null) return null;
-        List<Long> accessible = knowledgeBaseRepository.findAccessibleIdsByVectorStatus(
-            ownerScope.effectiveOwnerId(), VectorStatus.COMPLETED);
-        Set<Long> allowed = new LinkedHashSet<>(accessible);
-        List<Long> ids = scope.kind() == RagScopeKind.ALL ? accessible
-            : scope.knowledgeBaseIds().stream().filter(allowed::contains).toList();
-        return new ResolvedScope(scope.kind(), ids, scope.description(), scope.unavailableCount());
+        return evidenceService.authorize(scope, null);
     }
 
     private ResolvedScope authorizeScope(ResolvedScope scope, RagEvidenceSession session) {
-        if (session == null) return authorizeScope(scope);
-        List<Long> accessible = knowledgeBaseRepository.findAccessibleIdsByVectorStatus(
-            session.effectiveOwnerId(), VectorStatus.COMPLETED);
-        Set<Long> allowed = new LinkedHashSet<>(accessible);
-        ResolvedScope original = session.originalScope();
-        if (original.kind() != RagScopeKind.ALL) allowed.retainAll(original.knowledgeBaseIds());
-        List<Long> ids = scope.kind() == RagScopeKind.ALL ? accessible.stream().filter(allowed::contains).toList()
-            : scope.knowledgeBaseIds().stream().filter(allowed::contains).toList();
-        session.reauthorize(new LinkedHashSet<>(ids));
-        return new ResolvedScope(scope.kind(), ids, scope.description(), scope.unavailableCount());
+        return evidenceService.authorize(scope, session);
     }
 
     private RagEvidenceSession evidenceSession(ResolvedScope scope, String question) {
-        if (!queryProperties.getReview().isEnabled()) return null;
-        AiCallContext context = AiCallContextHolder.get();
-        if (context == null) throw RagEvidenceSession.failure("PROVIDER：缺少问答计费上下文");
-        Long owner = ownerScope.effectiveOwnerId();
-        return new RagEvidenceSession(context.userId(), owner, owner == null && ownerScope.isAdmin(),
-            scope, context, question);
+        return evidenceService.session(scope, question);
     }
 
     private RagContextAssembler.PreparedContext prepareReviewedEvidence(List<Document> docs,
         ResolvedScope scope, RagEvidenceSession session) {
-        if (evidenceReviewService == null) throw RagEvidenceSession.failure("PROVIDER：复核服务未配置");
-        synchronized (session) {
-            ResolvedScope authorized = authorizeScope(scope, session);
-            var prepared = contextAssembler.prepareEvidence(docs,
-                new LinkedHashSet<>(authorized.knowledgeBaseIds()), queryProperties.getReview().getMaxUnits(),
-                sectionContextEnabled(), session.budgetSnapshot());
-            return evidenceReviewService.review(session.effectiveQuestion(), prepared, session);
-        }
+        return evidenceService.prepare(docs, scope, session);
     }
 
     private RagContextAssembler.ContextResult assembleContext(List<Document> docs, ResolvedScope scope,
         RagEvidenceSession session) {
-        if (session == null) return assembleContext(docs, authorizeScope(scope));
-        var prepared = prepareReviewedEvidence(docs, scope, session);
-        List<Document> direct = prepared.blocks().stream().filter(RagContextAssembler.EvidenceBlock::direct)
-            .map(RagContextAssembler.EvidenceBlock::document).toList();
-        List<Document> neighbors = prepared.blocks().stream().filter(block -> !block.direct())
-            .map(RagContextAssembler.EvidenceBlock::document).toList();
-        return new RagContextAssembler.ContextResult(prepared.status(), prepared.text(), direct, neighbors,
-            prepared.blocks().stream().map(RagContextAssembler.EvidenceBlock::kbId).distinct().toList(), prepared.tokens());
+        return evidenceService.assemble(docs, scope, session);
     }
 
     private String citationInstruction(RagEvidenceSession session) {
@@ -170,8 +137,7 @@ public class KnowledgeBaseQueryService {
     }
 
     private RagContextAssembler.ContextResult assembleContext(List<Document> docs, ResolvedScope scope) {
-        return contextAssembler.assemble(docs,
-            scope == null ? Set.of() : new LinkedHashSet<>(scope.knowledgeBaseIds()));
+        return evidenceService.assemble(docs, scope);
     }
 
     private boolean sectionContextEnabled() {
@@ -220,6 +186,8 @@ public class KnowledgeBaseQueryService {
         this.evidenceReviewService = evidenceReviewService;
         this.prompts = new RagPromptRenderer(queryProperties, resourceLoader);
         this.retriever = new RagRetriever(queryProperties);
+        this.evidenceService = new RagEvidenceService(ownerScope, knowledgeBaseRepository,
+            contextAssembler, queryProperties, evidenceReviewService);
         this.rewriteEnabled = queryProperties.getRewrite().isEnabled();
         this.mergeOriginalQuery = queryProperties.getSearch().isMergeOriginalQuery();
         this.shortQueryLength = queryProperties.getSearch().getShortQueryLength();

@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -69,6 +70,12 @@ public class VoiceInterviewEvaluationService {
             }
 
             List<QaRecord> qaRecords = buildQaRecords(messages);
+            if (qaRecords.stream().noneMatch(record -> record.question() != null
+                && !record.question().isBlank() && record.userAnswer() != null
+                && !record.userAnswer().isBlank())) {
+                throw new BusinessException(ErrorCode.VOICE_EVALUATION_FAILED,
+                    "本次没有有效问答，请完成问答后重试");
+            }
 
             String provider = session.getLlmProvider();
             ChatClient chatClient = llmProviderRegistry.getChatClientOrDefault(provider);
@@ -77,6 +84,7 @@ public class VoiceInterviewEvaluationService {
             String referenceContext = skillService.buildEvaluationReferenceSectionSafe(session.getSkillId());
             EvaluationReport report = unifiedEvaluationService.evaluate(
                 chatClient, sessionIdStr, qaRecords, null, referenceContext);
+            validateReport(report, qaRecords);
 
             OralPracticeEvaluationEntity result = OralPracticeEvaluationEntity.builder()
                 .sessionId(sessionId)
@@ -181,6 +189,20 @@ public class VoiceInterviewEvaluationService {
         }
 
         return records;
+    }
+
+    static void validateReport(EvaluationReport report, List<QaRecord> records) {
+        if (report == null || report.overallFeedback() == null || report.overallFeedback().isBlank()
+            || report.totalQuestions() != records.size() || report.questionDetails() == null
+            || report.questionDetails().size() != records.size()
+            || report.questionDetails().stream().anyMatch(item -> item == null
+                || item.questionIndex() < 0 || item.questionIndex() >= records.size()
+                || !Objects.equals(item.question(), records.get(item.questionIndex()).question())
+                || item.feedback() == null || item.feedback().isBlank())
+            || report.questionDetails().stream().map(EvaluationReport.QuestionEvaluation::questionIndex)
+                .distinct().count() != records.size()) {
+            throw new BusinessException(ErrorCode.VOICE_EVALUATION_FAILED, "评估结果不完整，请重新触发");
+        }
     }
 
     private record PendingQuestion(String question, String category) {}

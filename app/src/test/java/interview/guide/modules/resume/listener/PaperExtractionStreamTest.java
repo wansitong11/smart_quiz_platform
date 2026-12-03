@@ -322,7 +322,8 @@ class PaperExtractionStreamTest {
       assertThat(captor.getValue())
           .containsEntry("paperId", "5")
           .containsEntry("retryCount", "3")
-          .hasSize(2);
+          .containsEntry("taskId", "task-1")
+          .hasSize(3);
     }
 
     @Test
@@ -343,7 +344,8 @@ class PaperExtractionStreamTest {
           .containsEntry("ownerId", "3")
           .containsEntry("aiFeature", "PAPER_EXTRACTION")
           .containsEntry("aiOperation", "confirm")
-          .hasSize(5);
+          .containsEntry("taskId", "task-1")
+          .hasSize(6);
     }
   }
 }

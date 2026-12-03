@@ -23,7 +23,18 @@ SELECT id, input_status, input_updated_at
 FROM practice_papers
 WHERE input_task_id IS NULL AND input_status IN ('PENDING', 'PROCESSING', 'FAILED');
 
+-- 原始上传未就绪或历史归属未知，仅报告，不自动重写或删除。
+SELECT id, owner_id, input_task_id, input_upload_status, input_upload_attempt_id, input_status
+FROM practice_papers
+WHERE input_upload_status = 'UPLOAD_PREPARING'
+   OR (input_task_id IS NOT NULL AND input_upload_status IS NULL)
+   OR owner_id IS NULL;
+
 -- 检查实际数据库是否存在重复答案和缺失会话的摘要。
+SELECT session_id, evaluate_status, evaluate_attempt_id, evaluate_heartbeat_at
+FROM practice_sessions
+WHERE evaluate_task_id IS NULL AND evaluate_status IN ('PENDING', 'PROCESSING', 'FAILED');
+
 SELECT session_id, question_index, COUNT(*) AS duplicate_count
 FROM practice_answers
 GROUP BY session_id, question_index

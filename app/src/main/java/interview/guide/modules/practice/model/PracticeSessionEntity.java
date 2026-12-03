@@ -116,6 +116,9 @@ public class PracticeSessionEntity {
     @Column(name = "evaluate_task_id", length = 36)
     private String evaluateTaskId;
 
+    @Column(name = "evaluate_execution_count", nullable = false)
+    private int evaluateExecutionCount;
+
     // 批改执行代次与心跳，用于识别崩溃后永久 PROCESSING
     @Column(name = "evaluate_attempt_id", length = 36)
     private String evaluateAttemptId;

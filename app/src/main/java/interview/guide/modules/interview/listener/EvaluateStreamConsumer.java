@@ -129,8 +129,14 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
 
     @Override
     protected boolean tryMarkProcessing(EvaluatePayload payload) {
-        return sessionRepository.claimEvaluateTask(
-            payload.sessionId(), payload.taskId(), payload.attemptId(), LocalDateTime.now()) == 1;
+        int limit = AsyncTaskStreamConstants.MAX_RETRY_COUNT + 1;
+        if (sessionRepository.claimEvaluateTask(
+            payload.sessionId(), payload.taskId(), payload.attemptId(), LocalDateTime.now(), limit) == 1) {
+            return true;
+        }
+        sessionRepository.failExhaustedEvaluateTask(payload.sessionId(), payload.taskId(), limit,
+            "自动评分执行次数已达上限，请联系管理员核对");
+        return false;
     }
 
     @Override

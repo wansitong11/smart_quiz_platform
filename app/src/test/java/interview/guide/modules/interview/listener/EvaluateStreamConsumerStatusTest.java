@@ -20,6 +20,7 @@ import java.time.LocalDateTime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -65,14 +66,15 @@ class EvaluateStreamConsumerStatusTest {
   @DisplayName("只有 PENDING 转 PROCESSING 成功才执行批改")
   void claimsOnlyPendingTask() {
     when(sessionRepository.claimEvaluateTask(
-        eq("session-1"), eq("task"), anyString(), any(LocalDateTime.class))).thenReturn(1);
+        eq("session-1"), eq("task"), anyString(), any(LocalDateTime.class), anyInt())).thenReturn(1);
     when(sessionRepository.claimEvaluateTask(
-        eq("session-2"), eq("task"), anyString(), any(LocalDateTime.class))).thenReturn(0);
+        eq("session-2"), eq("task"), anyString(), any(LocalDateTime.class), anyInt())).thenReturn(0);
 
     assertThat(consumer.tryMarkProcessing(new EvaluateStreamConsumer.EvaluatePayload("session-1", "task", "attempt")))
         .isTrue();
     assertThat(consumer.tryMarkProcessing(new EvaluateStreamConsumer.EvaluatePayload("session-2", "task", "attempt")))
         .isFalse();
+    verify(sessionRepository).failExhaustedEvaluateTask(eq("session-2"), eq("task"), anyInt(), anyString());
   }
 
   @Test

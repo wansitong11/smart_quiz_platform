@@ -271,12 +271,24 @@ public interface InterviewSessionRepository extends JpaRepository<PracticeSessio
     @Modifying
     @Query("UPDATE PracticeSessionEntity s SET s.evaluateStatus = 'PROCESSING', "
         + "s.evaluateAttemptId = :attemptId, s.evaluateHeartbeatAt = :now, "
-        + "s.evaluateError = null WHERE s.sessionId = :sessionId "
-        + "AND s.evaluateTaskId = :taskId AND s.evaluateStatus = 'PENDING'")
+        + "s.evaluateError = null, s.evaluateExecutionCount = s.evaluateExecutionCount + 1 "
+        + "WHERE s.sessionId = :sessionId AND s.evaluateTaskId = :taskId "
+        + "AND s.evaluateStatus = 'PENDING' AND s.evaluateExecutionCount < :maxExecutions")
     int claimEvaluateTask(@Param("sessionId") String sessionId,
                           @Param("taskId") String taskId,
                           @Param("attemptId") String attemptId,
-                          @Param("now") LocalDateTime now);
+                          @Param("now") LocalDateTime now,
+                          @Param("maxExecutions") int maxExecutions);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticeSessionEntity s SET s.evaluateStatus = 'FAILED', "
+        + "s.evaluateError = :error WHERE s.sessionId = :sessionId AND s.evaluateTaskId = :taskId "
+        + "AND s.evaluateStatus = 'PENDING' AND s.evaluateExecutionCount >= :maxExecutions")
+    int failExhaustedEvaluateTask(@Param("sessionId") String sessionId,
+                                  @Param("taskId") String taskId,
+                                  @Param("maxExecutions") int maxExecutions,
+                                  @Param("error") String error);
 
     @Transactional
     @Modifying

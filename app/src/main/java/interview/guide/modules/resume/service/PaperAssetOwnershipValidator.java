@@ -2,7 +2,7 @@ package interview.guide.modules.resume.service;
 
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
-import interview.guide.modules.interview.model.PaperNode;
+import interview.guide.modules.practice.model.PaperNode;
 
 import java.util.ArrayList;
 import java.util.HashMap;

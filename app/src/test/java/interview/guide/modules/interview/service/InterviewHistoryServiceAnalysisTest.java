@@ -1,12 +1,14 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.infrastructure.export.PdfExportService;
-import interview.guide.infrastructure.mapper.InterviewMapper;
+import interview.guide.modules.interview.mapper.InterviewMapper;
 import interview.guide.modules.interview.model.InterviewDetailDTO;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.PaperTree;
-import interview.guide.modules.interview.model.PracticeAnswerEntity;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.PaperTree;
+import interview.guide.modules.practice.model.PracticeAnswerEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
 import java.util.List;
 import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;

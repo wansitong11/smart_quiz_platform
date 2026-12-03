@@ -1,8 +1,9 @@
 package interview.guide.modules.resume.repository;
 
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.resume.model.PracticePaperEntity;
-import interview.guide.modules.resume.model.RecognitionStatus;
+import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.RecognitionStatus;
+import interview.guide.modules.resume.model.PaperPageEntity;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -183,7 +184,7 @@ class ResumeRepositoryRecoveryQueryTest {
   }
 
   @EnableAutoConfiguration
-  @EntityScan(basePackageClasses = PracticePaperEntity.class)
+  @EntityScan(basePackageClasses = {PracticePaperEntity.class, PaperPageEntity.class})
   @EnableJpaRepositories(basePackageClasses = ResumeRepository.class)
   static class JpaConfig {
   }

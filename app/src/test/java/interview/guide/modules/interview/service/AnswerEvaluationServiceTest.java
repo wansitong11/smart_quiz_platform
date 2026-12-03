@@ -1,12 +1,14 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.common.evaluation.EvaluationReport;
 import interview.guide.common.evaluation.InterviewEvaluationProperties;
 import interview.guide.common.evaluation.UnifiedEvaluationService;
-import interview.guide.modules.interview.model.AnswerKeyDTO;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.InterviewQuestionDTO.QuestionOption;
-import interview.guide.modules.interview.model.InterviewReportDTO;
+import interview.guide.modules.practice.model.AnswerKeyDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO.QuestionOption;
+import interview.guide.modules.practice.model.InterviewReportDTO;
 import interview.guide.modules.interview.skill.InterviewSkillService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

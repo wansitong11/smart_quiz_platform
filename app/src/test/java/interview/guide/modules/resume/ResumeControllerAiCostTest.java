@@ -5,7 +5,7 @@ import interview.guide.common.ai.AiCallContextHolder.AiCallContext;
 import interview.guide.common.ai.AiCostControl;
 import interview.guide.common.ai.AiCostEstimateInput;
 import interview.guide.common.ai.AiFeature;
-import interview.guide.modules.interview.model.InterviewSessionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.resume.service.PaperAttemptService;
 import interview.guide.modules.resume.service.PaperOverviewService;
 import interview.guide.modules.resume.service.ResumeDeleteService;

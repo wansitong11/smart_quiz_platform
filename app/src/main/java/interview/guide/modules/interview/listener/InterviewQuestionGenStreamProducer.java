@@ -1,9 +1,11 @@
 package interview.guide.modules.interview.listener;
 
+import interview.guide.modules.practice.port.QuestionGenerationTaskPort;
+
 import interview.guide.common.async.AbstractStreamProducer;
 import interview.guide.common.constant.AsyncTaskStreamConstants;
 import interview.guide.infrastructure.redis.RedisService;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
@@ -16,7 +18,8 @@ import java.util.Map;
 @Slf4j
 @Component
 public class InterviewQuestionGenStreamProducer
-    extends AbstractStreamProducer<InterviewQuestionGenStreamProducer.QuestionGenTaskPayload> {
+    extends AbstractStreamProducer<InterviewQuestionGenStreamProducer.QuestionGenTaskPayload>
+    implements QuestionGenerationTaskPort {
 
     private final InterviewSessionRepository sessionRepository;
 

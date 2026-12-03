@@ -3,13 +3,12 @@ package interview.guide.modules.resume.service;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.export.PdfExportService;
-import interview.guide.infrastructure.mapper.InterviewMapper;
-import interview.guide.infrastructure.mapper.ResumeMapper;
-import interview.guide.modules.interview.model.InterviewHistoryItemDTO;
-import interview.guide.modules.interview.service.InterviewPersistenceService;
+import interview.guide.modules.resume.mapper.ResumeMapper;
+import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
+import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.model.ResumeListItemDTO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -36,7 +35,6 @@ public class ResumeHistoryService {
     private final PdfExportService pdfExportService;
     private final ObjectMapper objectMapper;
     private final ResumeMapper resumeMapper;
-    private final InterviewMapper interviewMapper;
 
     /**
      * 获取所有简历列表
@@ -92,8 +90,7 @@ public class ResumeHistoryService {
             .map(resumePersistenceService::toAnalysisHistoryDTO)
             .toList();
 
-        // 使用 InterviewMapper 转换面试历史
-        List<InterviewHistoryItemDTO> interviewHistory = interviewMapper.toInterviewHistoryList(
+        List<InterviewHistoryItemDTO> interviewHistory = resumeMapper.toInterviewHistoryList(
             interviewPersistenceService.findByResumeId(id)
         );
 

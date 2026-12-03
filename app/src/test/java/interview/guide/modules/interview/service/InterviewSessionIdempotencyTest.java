@@ -1,17 +1,21 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewSessionService;
+
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.common.ai.AiCostControl;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.infrastructure.redis.InterviewSessionCache.CachedSession;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.interview.listener.EvaluateStreamProducer;
 import interview.guide.modules.interview.listener.InterviewQuestionGenStreamProducer;
-import interview.guide.modules.interview.model.CreateInterviewRequest;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.InterviewSessionDTO;
-import interview.guide.modules.interview.model.InterviewSessionDTO.SessionStatus;
-import interview.guide.modules.interview.model.PaperTree;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.CreateInterviewRequest;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO.SessionStatus;
+import interview.guide.modules.practice.model.PaperTree;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -58,7 +62,6 @@ class InterviewSessionIdempotencyTest {
   void setUp() {
     objectMapper = new ObjectMapper();
     service = new InterviewSessionService(
-        questionService,
         persistenceService,
         sessionCache,
         objectMapper,

@@ -1,6 +1,6 @@
 package interview.guide.modules.quiz.service;
 
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.quiz.model.WrongQuestionSnapshot;
 
 import java.nio.charset.StandardCharsets;

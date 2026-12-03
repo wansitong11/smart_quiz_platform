@@ -3,9 +3,9 @@ package interview.guide.modules.resume.service;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.redis.RedisService;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.PracticeSessionEntity.SessionStatus;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity.SessionStatus;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

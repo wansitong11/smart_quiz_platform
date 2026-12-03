@@ -5,7 +5,7 @@ import interview.guide.common.ai.AiCallContextHolder.AiCallContext;
 import interview.guide.common.ai.AiFeature;
 import interview.guide.common.async.recovery.ResumeAnalysisRecoveryProperties;
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;

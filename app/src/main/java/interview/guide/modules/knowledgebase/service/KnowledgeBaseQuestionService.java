@@ -10,7 +10,7 @@ import interview.guide.modules.knowledgebase.model.CreateKnowledgeBaseQuestionRe
 import interview.guide.modules.knowledgebase.model.GenerateKnowledgeBaseQuestionsRequest;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseQuestionDTO;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseQuestionEntity;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseQuestionFollowUpDTO;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseQuestionStatus;

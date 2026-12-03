@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.model;
 
+import interview.guide.modules.practice.model.PaperTree;
+
 import java.time.LocalDateTime;
 import java.util.List;
 

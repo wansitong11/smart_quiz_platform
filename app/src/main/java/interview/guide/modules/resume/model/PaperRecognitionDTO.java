@@ -1,5 +1,7 @@
 package interview.guide.modules.resume.model;
 
+import interview.guide.modules.practice.model.RecognitionStatus;
+
 import interview.guide.common.model.AsyncTaskStatus;
 
 import java.util.List;

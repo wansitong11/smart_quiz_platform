@@ -1,15 +1,17 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
-import interview.guide.modules.interview.model.HistoricalQuestion;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.InterviewSessionDTO.SessionStatus;
-import interview.guide.modules.interview.model.PaperTree;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.QuestionGenRequestSnapshot;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.model.HistoricalQuestion;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO.SessionStatus;
+import interview.guide.modules.practice.model.PaperTree;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.QuestionGenRequestSnapshot;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;

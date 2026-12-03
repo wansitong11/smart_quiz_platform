@@ -9,7 +9,7 @@ import interview.guide.common.ai.AiFeature;
 import interview.guide.common.annotation.RateLimit;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.result.Result;
-import interview.guide.modules.interview.model.InterviewSessionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.resume.model.PaperOverviewDTO;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
 import interview.guide.modules.resume.model.ResumeListItemDTO;

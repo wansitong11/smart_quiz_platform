@@ -11,10 +11,10 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.redis.RedisService;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.InterviewSessionDTO;
-import interview.guide.modules.interview.service.InterviewSessionService;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewSessionDTO;
+import interview.guide.modules.practice.port.PracticeSessionPort;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import interview.guide.modules.resume.service.PaperExtractionResult;
 import interview.guide.modules.resume.service.AnswerKeyPreparationService;
@@ -46,7 +46,7 @@ public class PaperExtractionStreamConsumer
     extends AbstractStreamConsumer<PaperExtractionStreamConsumer.PaperExtractPayload> {
 
     private final PaperTextPageBootstrapper textPageBootstrapper;
-    private final InterviewSessionService interviewSessionService;
+    private final PracticeSessionPort interviewSessionService;
     private final ResumePersistenceService persistenceService;
     private final ResumeRepository resumeRepository;
     private final ResumeParseService parseService;
@@ -57,7 +57,7 @@ public class PaperExtractionStreamConsumer
         RedisService redisService,
         StreamWorkerRegistry workerRegistry,
         PaperTextPageBootstrapper textPageBootstrapper,
-        InterviewSessionService interviewSessionService,
+        PracticeSessionPort interviewSessionService,
         ResumePersistenceService persistenceService,
         ResumeRepository resumeRepository,
         ResumeParseService parseService,

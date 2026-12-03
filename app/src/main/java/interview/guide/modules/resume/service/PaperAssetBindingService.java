@@ -1,8 +1,8 @@
 package interview.guide.modules.resume.service;
 
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.InterviewQuestionDTO.QuestionOption;
-import interview.guide.modules.interview.model.PaperNode;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO.QuestionOption;
+import interview.guide.modules.practice.model.PaperNode;
 import interview.guide.modules.resume.model.PaperAssetEntity;
 import interview.guide.modules.resume.log.PaperFlowLog;
 import lombok.RequiredArgsConstructor;

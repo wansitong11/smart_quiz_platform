@@ -6,7 +6,7 @@ import interview.guide.common.constant.AsyncTaskStreamConstants;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.redis.RedisService;
-import interview.guide.modules.resume.model.RecognitionStatus;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.log.PaperFlowLog;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import interview.guide.modules.resume.service.PaperRecognitionService;

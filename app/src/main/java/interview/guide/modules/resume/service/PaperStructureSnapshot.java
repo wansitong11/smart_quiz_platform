@@ -1,6 +1,6 @@
 package interview.guide.modules.resume.service;
 
-import interview.guide.modules.interview.model.AnswerKeyDTO;
+import interview.guide.modules.practice.model.AnswerKeyDTO;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

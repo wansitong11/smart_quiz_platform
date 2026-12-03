@@ -4,13 +4,14 @@ import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.ai.StructuredOutputInvoker;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.file.FileStorageService;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.interview.service.VisualQuestionEvaluationService.VisualGradeDTO;
 import interview.guide.modules.resume.model.PaperAssetEntity;
 import interview.guide.modules.resume.model.PaperPageEntity;
 import interview.guide.modules.resume.repository.PaperPageRepository;
 import interview.guide.modules.resume.service.PageImageNormalizer;
 import interview.guide.modules.resume.service.PaperAssetService;
+import interview.guide.modules.resume.service.PaperAssetAdapter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -59,10 +60,8 @@ class VisualQuestionEvaluationServiceTest {
     service = new VisualQuestionEvaluationService(
         providerRegistry,
         structuredOutputInvoker,
-        assetService,
-        pageRepository,
+        new PaperAssetAdapter(assetService, pageRepository, imageNormalizer),
         storageService,
-        imageNormalizer,
         new DefaultResourceLoader()
     );
   }

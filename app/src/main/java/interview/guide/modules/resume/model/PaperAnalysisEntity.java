@@ -1,5 +1,7 @@
 package interview.guide.modules.resume.model;
 
+import interview.guide.modules.practice.model.PracticePaperEntity;
+
 import jakarta.persistence.*;
 
 import java.time.LocalDateTime;

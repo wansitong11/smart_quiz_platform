@@ -2,8 +2,8 @@ package interview.guide.modules.interview.listener;
 
 import interview.guide.common.async.recovery.QuestionGenRecoveryProperties;
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;

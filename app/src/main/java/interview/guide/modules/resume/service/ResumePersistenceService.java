@@ -5,10 +5,10 @@ import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.file.FileHashService;
-import interview.guide.infrastructure.mapper.ResumeMapper;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.resume.mapper.ResumeMapper;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
 import interview.guide.modules.resume.repository.ResumeAnalysisRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
@@ -158,8 +158,8 @@ public class ResumePersistenceService {
             || !Objects.equals(paper.getAnalysisAttemptId(), attemptId)) {
             throw new BusinessException(ErrorCode.PAPER_EXTRACTION_FAILED, "试卷切题任务执行权已失效");
         }
-        if (paper.getRecognitionStatus() == interview.guide.modules.resume.model.RecognitionStatus.EXTRACTING) {
-            paper.setRecognitionStatus(interview.guide.modules.resume.model.RecognitionStatus.READY);
+        if (paper.getRecognitionStatus() == interview.guide.modules.practice.model.RecognitionStatus.EXTRACTING) {
+            paper.setRecognitionStatus(interview.guide.modules.practice.model.RecognitionStatus.READY);
         }
         paper.setAnalysisUpdatedAt(java.time.LocalDateTime.now());
         resumeRepository.save(paper);

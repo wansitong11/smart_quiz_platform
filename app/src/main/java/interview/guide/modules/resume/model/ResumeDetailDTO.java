@@ -1,7 +1,9 @@
 package interview.guide.modules.resume.model;
 
+import interview.guide.modules.practice.model.RecognitionStatus;
+
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.interview.model.InterviewHistoryItemDTO;
+import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
 
 import java.time.LocalDateTime;
 import java.util.List;

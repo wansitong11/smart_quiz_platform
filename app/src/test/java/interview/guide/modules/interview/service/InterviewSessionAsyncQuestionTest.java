@@ -1,13 +1,17 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewSessionService;
+
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import interview.guide.common.ai.AiCostControl;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.interview.listener.EvaluateStreamProducer;
 import interview.guide.modules.interview.listener.InterviewQuestionGenStreamProducer;
-import interview.guide.modules.interview.model.CreateInterviewRequest;
-import interview.guide.modules.interview.model.InterviewSessionDTO;
+import interview.guide.modules.practice.model.CreateInterviewRequest;
+import interview.guide.modules.practice.model.InterviewSessionDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -53,7 +57,6 @@ class InterviewSessionAsyncQuestionTest {
   @BeforeEach
   void setUp() {
     service = new InterviewSessionService(
-        questionService,
         persistenceService,
         sessionCache,
         new ObjectMapper(),

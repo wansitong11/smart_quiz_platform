@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.ObjectMapper;
@@ -7,13 +9,13 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.evaluation.StudentFacingFeedbackSanitizer;
 import interview.guide.infrastructure.export.PdfExportService;
-import interview.guide.infrastructure.mapper.InterviewMapper;
-import interview.guide.modules.interview.model.PracticeAnswerEntity;
+import interview.guide.modules.interview.mapper.InterviewMapper;
+import interview.guide.modules.practice.model.PracticeAnswerEntity;
 import interview.guide.modules.interview.model.InterviewDetailDTO;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.PaperNode;
-import interview.guide.modules.interview.model.PaperTree;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.PaperNode;
+import interview.guide.modules.practice.model.PaperTree;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;

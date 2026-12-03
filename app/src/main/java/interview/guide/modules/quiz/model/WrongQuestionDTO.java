@@ -1,6 +1,6 @@
 package interview.guide.modules.quiz.model;
 
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
 
 import java.time.LocalDateTime;
 import java.util.List;

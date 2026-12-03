@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.model;
 
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

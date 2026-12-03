@@ -1,10 +1,12 @@
 package interview.guide.modules.interview.repository;
 
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
+
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.interview.model.PracticeAnswerEntity;
-import interview.guide.modules.interview.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.PracticeSessionEntity.SessionStatus;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticeAnswerEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity.SessionStatus;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

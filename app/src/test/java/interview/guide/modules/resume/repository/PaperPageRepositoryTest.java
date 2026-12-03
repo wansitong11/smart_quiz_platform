@@ -1,5 +1,7 @@
 package interview.guide.modules.resume.repository;
 
+import interview.guide.modules.practice.model.PracticePaperEntity;
+
 import interview.guide.modules.resume.model.PageSource;
 import interview.guide.modules.resume.model.PageStatus;
 import interview.guide.modules.resume.model.PaperPageEntity;
@@ -108,7 +110,7 @@ class PaperPageRepositoryTest {
   }
 
   @EnableAutoConfiguration
-  @EntityScan(basePackageClasses = PaperPageEntity.class)
+  @EntityScan(basePackageClasses = {PaperPageEntity.class, PracticePaperEntity.class})
   @EnableJpaRepositories(basePackageClasses = PaperPageRepository.class)
   static class JpaConfig {
   }

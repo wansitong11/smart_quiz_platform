@@ -9,12 +9,9 @@ import interview.guide.common.ai.VisionRetryPolicy;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.file.FileStorageService;
-import interview.guide.modules.interview.model.InterviewQuestionDTO;
-import interview.guide.modules.resume.model.PaperAssetEntity;
-import interview.guide.modules.resume.model.PaperPageEntity;
-import interview.guide.modules.resume.repository.PaperPageRepository;
-import interview.guide.modules.resume.service.PaperAssetService;
-import interview.guide.modules.resume.service.PageImageNormalizer;
+import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.port.PaperAssetPort;
+import interview.guide.modules.practice.port.PaperAssetPort.Asset;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.content.Media;
@@ -43,10 +40,8 @@ public class VisualQuestionEvaluationService {
 
   private final LlmProviderRegistry providerRegistry;
   private final StructuredOutputInvoker structuredOutputInvoker;
-  private final PaperAssetService assetService;
-  private final PaperPageRepository pageRepository;
+  private final PaperAssetPort assetService;
   private final FileStorageService storageService;
-  private final PageImageNormalizer imageNormalizer;
   private final PromptTemplate systemPrompt;
   private final PromptTemplate userPrompt;
   private final BeanOutputConverter<VisualGradeDTO> outputConverter =
@@ -55,18 +50,14 @@ public class VisualQuestionEvaluationService {
   public VisualQuestionEvaluationService(
       LlmProviderRegistry providerRegistry,
       StructuredOutputInvoker structuredOutputInvoker,
-      PaperAssetService assetService,
-      PaperPageRepository pageRepository,
+      PaperAssetPort assetService,
       FileStorageService storageService,
-      PageImageNormalizer imageNormalizer,
       ResourceLoader resourceLoader
   ) throws IOException {
     this.providerRegistry = providerRegistry;
     this.structuredOutputInvoker = structuredOutputInvoker;
     this.assetService = assetService;
-    this.pageRepository = pageRepository;
     this.storageService = storageService;
-    this.imageNormalizer = imageNormalizer;
     this.systemPrompt = new PromptTemplate(read(resourceLoader,
         "classpath:prompts/paper-visual-question-evaluation-system.st"));
     this.userPrompt = new PromptTemplate(read(resourceLoader,
@@ -189,16 +180,15 @@ public class VisualQuestionEvaluationService {
       assetService.find(paperId, assetId).ifPresent(asset -> {
         media.add(toMedia(asset));
         guide.append("图片 ").append(media.size())
-            .append("：asset=").append(asset.getAssetKey())
-            .append("，kind=").append(nullToEmpty(asset.getKind()))
-            .append("，role=").append(nullToEmpty(asset.getRole()))
+            .append("：asset=").append(asset.key())
+            .append("，kind=").append(nullToEmpty(asset.kind()))
+            .append("，role=").append(nullToEmpty(asset.role()))
             .append('\n');
       });
     }
     Integer pageNo = question.sourcePageFrom();
     if (pageNo != null && media.size() < MAX_IMAGES) {
-      pageRepository.findByPaperIdAndPageNo(paperId, pageNo)
-          .map(PaperPageEntity::getImageKey)
+      assetService.findPageImageKey(paperId, pageNo)
           .filter(key -> key != null && !key.isBlank())
           .ifPresent(key -> {
             media.add(new Media(MimeTypeUtils.IMAGE_JPEG,
@@ -214,8 +204,7 @@ public class VisualQuestionEvaluationService {
     if (pageNo == null) {
       return new LoadedMedia(List.of(), "");
     }
-    return pageRepository.findByPaperIdAndPageNo(paperId, pageNo)
-        .map(PaperPageEntity::getImageKey)
+    return assetService.findPageImageKey(paperId, pageNo)
         .filter(key -> key != null && !key.isBlank())
         .map(key -> new LoadedMedia(
             List.of(new Media(MimeTypeUtils.IMAGE_JPEG,
@@ -225,20 +214,10 @@ public class VisualQuestionEvaluationService {
         .orElse(new LoadedMedia(List.of(), ""));
   }
 
-  private Media toMedia(PaperAssetEntity asset) {
-    if (asset.getStorageKey() == null) {
-      throw new BusinessException(ErrorCode.NOT_FOUND, "题目图片不可用");
-    }
-    byte[] bytes = assetService.download(asset);
-    try {
-      bytes = imageNormalizer.prepareForVision(bytes);
-    } catch (Exception e) {
-      log.warn("图形批改图片预处理失败，使用原图: asset={}, error={}",
-          asset.getAssetKey(), e.getMessage());
-    }
+  private Media toMedia(Asset asset) {
     return new Media(MimeTypeUtils.IMAGE_JPEG,
-        new ByteArrayResource(bytes,
-            "asset-" + asset.getAssetKey() + ".jpg"));
+        new ByteArrayResource(asset.bytes(),
+            "asset-" + asset.key() + ".jpg"));
   }
 
   private String nullToEmpty(String value) {

@@ -50,7 +50,7 @@ class VoiceInterviewControllerEvaluationTest {
             .evaluateStatus(AsyncTaskStatus.PENDING)
             .updatedAt(updatedAt)
             .build();
-        when(voiceInterviewService.getSession(1L)).thenReturn(session);
+        when(voiceInterviewService.getEvaluationSession(1L)).thenReturn(session);
 
         Result<VoiceEvaluationStatusDTO> result = controller.getEvaluation(1L);
 
@@ -66,7 +66,7 @@ class VoiceInterviewControllerEvaluationTest {
             .id(2L)
             .evaluateStatus(AsyncTaskStatus.PENDING)
             .build();
-        when(voiceInterviewService.getSession(2L)).thenReturn(session);
+        when(voiceInterviewService.getEvaluationSession(2L)).thenReturn(session);
 
         Result<VoiceEvaluationStatusDTO> result = controller.generateEvaluation(2L);
 

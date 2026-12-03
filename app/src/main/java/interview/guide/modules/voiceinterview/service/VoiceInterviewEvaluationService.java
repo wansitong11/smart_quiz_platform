@@ -15,6 +15,7 @@ import interview.guide.modules.voiceinterview.model.OralPracticeSessionEntity;
 import interview.guide.modules.voiceinterview.repository.VoiceInterviewEvaluationRepository;
 import interview.guide.modules.voiceinterview.repository.VoiceInterviewMessageRepository;
 import interview.guide.modules.voiceinterview.repository.VoiceInterviewSessionRepository;
+import interview.guide.modules.voiceinterview.repository.VoiceEvaluationVersionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.client.ChatClient;
@@ -26,6 +27,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Collectors;
 
 /**
@@ -44,12 +46,14 @@ public class VoiceInterviewEvaluationService {
     private final VoiceInterviewSessionRepository sessionRepository;
     private final ObjectMapper objectMapper;
     private final InterviewSkillService skillService;
+    private final VoiceEvaluationVersionRepository versionRepository;
+    private final VoiceEvaluationFinishService finishService;
 
     /**
      * 生成语音面试评估（由异步消费者调用）
      * LLM 调用在事务外执行，仅 DB 写入在事务内
      */
-    public void generateEvaluation(Long sessionId) {
+    public void generateEvaluation(Long sessionId, String attemptId) {
         try {
             log.info("开始生成语音面试评估: sessionId={}", sessionId);
 
@@ -60,8 +64,8 @@ public class VoiceInterviewEvaluationService {
 
             if (messages.isEmpty()) {
                 log.warn("语音面试会话无对话记录，生成空评估结果: sessionId={}", sessionId);
-                saveEmptyEvaluationTransactional(sessionId, session);
-                return;
+                throw new BusinessException(ErrorCode.VOICE_EVALUATION_FAILED,
+                    "本次没有有效对话，请完成问答后重试");
             }
 
             List<QaRecord> qaRecords = buildQaRecords(messages);
@@ -74,7 +78,18 @@ public class VoiceInterviewEvaluationService {
             EvaluationReport report = unifiedEvaluationService.evaluate(
                 chatClient, sessionIdStr, qaRecords, null, referenceContext);
 
-            saveEvaluationTransactional(sessionId, session, report);
+            OralPracticeEvaluationEntity result = OralPracticeEvaluationEntity.builder()
+                .sessionId(sessionId)
+                .overallScore(report.overallScore())
+                .overallFeedback(report.overallFeedback())
+                .questionEvaluationsJson(objectMapper.writeValueAsString(report.questionDetails()))
+                .strengthsJson(objectMapper.writeValueAsString(report.strengths()))
+                .improvementsJson(objectMapper.writeValueAsString(report.improvements()))
+                .referenceAnswersJson(objectMapper.writeValueAsString(report.referenceAnswers()))
+                .interviewerRole(session.getRoleType())
+                .interviewDate(session.getStartTime())
+                .build();
+            finishService.finish(sessionId, attemptId, result);
 
         } catch (BusinessException e) {
             throw e;
@@ -86,11 +101,28 @@ public class VoiceInterviewEvaluationService {
     }
 
     public VoiceEvaluationDetailDTO getEvaluation(Long sessionId) {
-        OralPracticeEvaluationEntity evaluation = evaluationRepository.findBySessionId(sessionId)
+        return findAvailableEvaluation(sessionId)
             .orElseThrow(() -> new BusinessException(ErrorCode.VOICE_EVALUATION_NOT_FOUND,
                 "评估结果不存在: " + sessionId));
+    }
 
-        return buildDetailDTO(evaluation);
+    public Optional<VoiceEvaluationDetailDTO> findAvailableEvaluation(Long sessionId) {
+        OralPracticeSessionEntity session = getSession(sessionId);
+        if (session.getEvaluateCompletedAttemptId() != null) {
+            var version = versionRepository.findBySessionIdAndAttemptId(
+                sessionId, session.getEvaluateCompletedAttemptId())
+                .orElseThrow(() -> new BusinessException(ErrorCode.VOICE_EVALUATION_NOT_FOUND,
+                    "评估版本不存在"));
+            return Optional.of(buildDetailDTO(
+                objectMapper.readValue(version.getResultJson(), OralPracticeEvaluationEntity.class)));
+        }
+        return evaluationRepository.findBySessionId(sessionId)
+            .filter(evaluation -> evaluation.getOverallFeedback() != null
+                && !evaluation.getOverallFeedback().isBlank()
+                && evaluation.getQuestionEvaluationsJson() != null
+                && !evaluation.getQuestionEvaluationsJson().isBlank()
+                && !"[]".equals(evaluation.getQuestionEvaluationsJson().trim()))
+            .map(this::buildDetailDTO);
     }
 
     private List<QaRecord> buildQaRecords(List<OralPracticeMessageEntity> messages) {

@@ -74,6 +74,48 @@ public interface VoiceInterviewSessionRepository extends JpaRepository<OralPract
 
     @Transactional
     @Modifying
+    @Query("UPDATE OralPracticeSessionEntity s SET s.evaluateStatus = 'PROCESSING', "
+        + "s.evaluateAttemptId = :attemptId, s.evaluateError = null, s.updatedAt = :now "
+        + "WHERE s.id = :sessionId AND s.evaluateStatus = 'PENDING'")
+    int claimEvaluation(@Param("sessionId") Long sessionId, @Param("attemptId") String attemptId,
+                        @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE OralPracticeSessionEntity s SET s.evaluateStatus = 'FAILED', "
+        + "s.evaluateError = :error, s.updatedAt = :now WHERE s.id = :sessionId "
+        + "AND s.evaluateStatus = 'PROCESSING' AND s.evaluateAttemptId = :attemptId")
+    int failEvaluationAttempt(@Param("sessionId") Long sessionId, @Param("attemptId") String attemptId,
+                              @Param("error") String error, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE OralPracticeSessionEntity s SET s.evaluateStatus = 'PENDING', "
+        + "s.evaluateAttemptId = null, s.evaluateError = null, s.updatedAt = :now "
+        + "WHERE s.id = :sessionId AND s.evaluateStatus = 'PROCESSING' "
+        + "AND s.evaluateAttemptId = :attemptId")
+    int resetEvaluationAttempt(@Param("sessionId") Long sessionId, @Param("attemptId") String attemptId,
+                               @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE OralPracticeSessionEntity s SET s.evaluateStatus = 'FAILED', "
+        + "s.evaluateError = '评估超时，请重新触发', s.updatedAt = :now "
+        + "WHERE s.id = :sessionId AND s.evaluateStatus = 'PROCESSING' "
+        + "AND s.updatedAt < :threshold AND s.evaluateAttemptId = :attemptId")
+    int failStaleEvaluationAttempt(@Param("sessionId") Long sessionId,
+        @Param("attemptId") String attemptId, @Param("threshold") LocalDateTime threshold,
+        @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE OralPracticeSessionEntity s SET s.evaluateError = null, s.updatedAt = :now "
+        + "WHERE s.id = :sessionId AND s.evaluateStatus = 'PENDING' AND s.updatedAt < :threshold")
+    int touchStalePendingEvaluation(@Param("sessionId") Long sessionId,
+        @Param("threshold") LocalDateTime threshold, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
     @Query("UPDATE OralPracticeSessionEntity s SET s.evaluateStatus = 'COMPLETED', "
         + "s.evaluateError = null, s.updatedAt = :now WHERE s.id = :sessionId "
         + "AND s.evaluateStatus = 'PROCESSING'")

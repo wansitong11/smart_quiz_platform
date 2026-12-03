@@ -5,7 +5,7 @@ import interview.guide.modules.interview.model.HistoricalQuestion;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.interview.model.QuestionGenRequestSnapshot;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;

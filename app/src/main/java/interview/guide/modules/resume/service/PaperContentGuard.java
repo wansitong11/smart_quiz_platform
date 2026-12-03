@@ -6,7 +6,7 @@ import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.model.PracticeSessionEntity.SessionStatus;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;

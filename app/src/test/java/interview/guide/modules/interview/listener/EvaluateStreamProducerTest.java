@@ -7,7 +7,7 @@ import interview.guide.common.constant.AsyncTaskStreamConstants;
 import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

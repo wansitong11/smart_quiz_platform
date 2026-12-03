@@ -3,7 +3,7 @@ package interview.guide.modules.interview.listener;
 import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.async.StreamWorkerRegistry;
 import interview.guide.infrastructure.redis.RedisService;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.interview.service.AnswerEvaluationService;
 import interview.guide.modules.interview.service.InterviewPersistenceService;
 import interview.guide.modules.quiz.service.WrongQuestionBookService;

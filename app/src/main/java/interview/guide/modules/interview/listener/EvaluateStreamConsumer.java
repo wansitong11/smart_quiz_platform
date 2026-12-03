@@ -13,7 +13,7 @@ import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.interview.model.InterviewReportDTO;
 import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.interview.service.AnswerEvaluationService;
 import interview.guide.modules.interview.service.InterviewPersistenceService;
 import interview.guide.modules.quiz.service.WrongQuestionBookService;

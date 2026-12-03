@@ -5,7 +5,7 @@ import interview.guide.common.ai.AiCallContextHolder.AiCallContext;
 import interview.guide.common.ai.AiFeature;
 import interview.guide.modules.interview.config.InterviewEvaluationRecoveryProperties;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
-import interview.guide.modules.interview.repository.InterviewSessionRepository;
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import java.time.LocalDateTime;
 import java.util.List;
 import lombok.extern.slf4j.Slf4j;

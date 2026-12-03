@@ -1,4 +1,4 @@
-package interview.guide.modules.interview.repository;
+package interview.guide.modules.practice.repository;
 
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.model.PracticeSessionEntity.SessionStatus;

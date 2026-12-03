@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.repository;
 
+import interview.guide.modules.practice.repository.InterviewSessionRepository;
+
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.modules.practice.model.PracticeAnswerEntity;
 import interview.guide.modules.practice.model.PracticeSessionEntity;

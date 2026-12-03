@@ -1,4 +1,4 @@
-package interview.guide.infrastructure.mapper;
+package interview.guide.modules.resume.mapper;
 
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;

@@ -55,13 +55,14 @@ export default function VoiceInterviewEvaluationPage() {
       current => response.evaluateStatusUpdatedAt ?? current ?? new Date().toISOString(),
     );
 
-    if (status === 'COMPLETED' && response.evaluation) {
+    if (response.evaluation) {
       setEvaluation(response.evaluation);
       setLoading(false);
-    } else if (status === 'FAILED') {
+    }
+    if (status === 'FAILED') {
       setError('评估任务未能完成，请重新生成');
       setLoading(false);
-    } else {
+    } else if (status !== 'COMPLETED' || !response.evaluation) {
       startPolling();
     }
   };
@@ -83,13 +84,14 @@ export default function VoiceInterviewEvaluationPage() {
           current => response.evaluateStatusUpdatedAt ?? current ?? new Date().toISOString(),
         );
 
-        if (status === 'COMPLETED' && response.evaluation) {
+        if (response.evaluation) {
           setEvaluation(response.evaluation);
           setLoading(false);
-        } else if (status === 'FAILED') {
+        }
+        if (status === 'FAILED') {
           setError('评估任务未能完成，请重新生成');
           setLoading(false);
-        } else {
+        } else if (status !== 'COMPLETED' || !response.evaluation) {
           startPolling();
         }
       } catch {

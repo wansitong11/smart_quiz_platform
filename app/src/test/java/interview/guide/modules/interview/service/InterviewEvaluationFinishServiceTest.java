@@ -16,6 +16,7 @@ import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.quiz.repository.WrongQuestionAttemptEventRepository;
 import interview.guide.modules.quiz.service.WrongQuestionBookService;
 import java.util.Optional;
+import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -52,6 +53,10 @@ class InterviewEvaluationFinishServiceTest {
   void currentAttemptCompletes() {
     PracticeSessionEntity session = processing();
     when(sessions.findBySessionIdForUpdate("session")).thenReturn(Optional.of(session));
+    when(report.totalQuestions()).thenReturn(1);
+    InterviewReportDTO.QuestionEvaluation question = mock(InterviewReportDTO.QuestionEvaluation.class);
+    when(question.question()).thenReturn("题目");
+    when(report.questionDetails()).thenReturn(List.of(question));
     service.finish("session", "attempt", report);
     verify(persistence).saveReport("session", report);
     verify(wrongQuestions).recordAttemptResults("session");
@@ -63,6 +68,7 @@ class InterviewEvaluationFinishServiceTest {
     session.setEvaluateStatus(AsyncTaskStatus.PROCESSING);
     session.setEvaluateAttemptId("attempt");
     session.setStatus(PracticeSessionEntity.SessionStatus.COMPLETED);
+    session.setTotalQuestions(1);
     return session;
   }
 }

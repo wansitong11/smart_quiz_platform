@@ -34,6 +34,16 @@ public class InterviewEvaluationFinishService {
         || attemptEventRepository.existsBySessionId(sessionId)) {
       throw new BusinessException(ErrorCode.INTERNAL_ERROR, "已有历史批改结果，请先人工核对");
     }
+    if (report == null || report.questionDetails() == null || report.totalQuestions() <= 0
+        || session.getTotalQuestions() == null
+        || report.totalQuestions() != session.getTotalQuestions()
+        || report.questionDetails().size() != report.totalQuestions()
+        || report.questionDetails().stream().anyMatch(item -> item == null
+            || item.question() == null || item.question().isBlank())
+        || report.questionDetails().stream().map(InterviewReportDTO.QuestionEvaluation::questionIndex)
+            .distinct().count() != report.totalQuestions()) {
+      throw new BusinessException(ErrorCode.INTERVIEW_EVALUATION_FAILED, "批改结果不完整，请重新触发");
+    }
     persistenceService.saveReport(sessionId, report);
     wrongQuestionBookService.recordAttemptResults(sessionId);
     session.setEvaluateStatus(AsyncTaskStatus.COMPLETED);

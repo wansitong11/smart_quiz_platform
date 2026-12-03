@@ -2,7 +2,6 @@ package interview.guide.modules.voiceinterview.listener;
 
 import interview.guide.common.async.AbstractStreamProducer;
 import interview.guide.common.constant.AsyncTaskStreamConstants;
-import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.voiceinterview.service.VoiceInterviewService;
@@ -59,7 +58,7 @@ public class VoiceEvaluateStreamProducer extends AbstractStreamProducer<String> 
 
     @Override
     protected void onSendFailed(String sessionId, String error) {
-        transactionalExecutor.runRequiresNew(() -> voiceInterviewService.updateEvaluateStatus(
-            Long.parseLong(sessionId), AsyncTaskStatus.FAILED, truncateError(error)));
+        transactionalExecutor.runRequiresNew(() -> voiceInterviewService.failEvaluateIfPending(
+            Long.parseLong(sessionId), truncateError(error)));
     }
 }

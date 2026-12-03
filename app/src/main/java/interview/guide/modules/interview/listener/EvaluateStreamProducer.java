@@ -86,7 +86,7 @@ public class EvaluateStreamProducer extends AbstractStreamProducer<String> imple
     @Override
     protected void onSendFailed(String sessionId, String error) {
         transactionalExecutor.runRequiresNew(
-            () -> updateEvaluateStatus(sessionId, AsyncTaskStatus.FAILED, truncateError(error)));
+            () -> sessionRepository.failEvaluateIfPending(sessionId, truncateError(error)));
     }
 
     /**

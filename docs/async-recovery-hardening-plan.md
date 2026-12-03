@@ -179,3 +179,14 @@
 - `FileStorageService` 新增带 `taskId` / `attemptId` 的页图上传与 key 生成重载：`uploadPageImage(paperId, pageNo, taskId, attemptId, jpeg)`、`pageImageKey(paperId, pageNo, taskId, attemptId)`；key 形如 `papers/{paperId}/pages/{taskId}/{attemptId}/{pageNo}-{suffix}.jpg`。
 - 原 `uploadPageImage(paperId, pageNo, jpeg)` 与 `pageImageKey(paperId, pageNo)` 保持不变，识别与人工删除路径继续使用旧接口。
 - 输入专用路径改走新接口，并停止在输入路径直接删除旧对象（改为只登记候选、dry-run）。
+
+### 9.9 面试评分与错题事件（2026-12-03）
+- 报告写入、逐题评分、错题更新、完成状态四者放在同一短事务内，写前用行锁校验 `attempt`，旧任务不能覆盖新报告。
+- 错题事件只作去重标记，不承载对错历史；重评分不删除任何事件或用户数据。同一 `attempt` 重放不得重复累计；跨 `attempt` 的重复计入另立账本规则再补。
+- 历史半成品保留，只 dry-run 报告，人工对账后处理，不自动删除或标完成。
+
+### 9.10 语音评估历史版本（2026-12-03）
+- 按 `session_id + attempt_id` 新增评估版本表，每次重评 insert 新行，不 upsert 覆盖旧结果。
+- 读取规则：以当前 `attempt`（最新完成）为展示结果，历史版本只读保留。
+- 旧无 `attempt` 的历史结果迁移为一行、`attempt` 留空并报告，不覆盖。
+- 完成状态更新带 `attempt` 条件；重评遇已有历史结果时直接写新版本，不阻止重评。

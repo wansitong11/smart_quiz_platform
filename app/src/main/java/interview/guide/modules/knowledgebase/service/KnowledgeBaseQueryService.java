@@ -169,7 +169,7 @@ public class KnowledgeBaseQueryService {
         this.evidenceReviewService = evidenceReviewService;
         this.prompts = new RagPromptRenderer(queryProperties, resourceLoader);
         this.evidenceService = new RagEvidenceService(ownerScope, knowledgeBaseRepository,
-            contextAssembler, queryProperties, evidenceReviewService, countService);
+            contextAssembler, queryProperties, evidenceReviewService, countService, listService);
         this.retriever = new RagRetriever(queryProperties, vectorService, ragMetrics,
             llmProviderRegistry, prompts, evidenceService);
         this.shortQueryLength = queryProperties.getSearch().getShortQueryLength();
@@ -1271,40 +1271,14 @@ public class KnowledgeBaseQueryService {
     }
 
     private List<RagStreamEvent.Source> sourceCitations(List<Document> docs) {
-        if (!citeSources || docs == null || docs.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, Integer> hitsByKnowledgeBase = new LinkedHashMap<>();
-        for (Document doc : docs) {
-            Long id = knowledgeBaseIdOf(doc);
-            if (id != null) {
-                hitsByKnowledgeBase.merge(id, 1, Integer::sum);
-            }
-        }
-        if (hitsByKnowledgeBase.isEmpty()) {
-            return List.of();
-        }
-
-        Map<Long, String> nameById = knowledgeBaseNames(List.copyOf(hitsByKnowledgeBase.keySet()));
-        return hitsByKnowledgeBase.entrySet().stream()
-            .map(entry -> new RagStreamEvent.Source(
-                entry.getKey(), nameById.getOrDefault(entry.getKey(), "未知资料"), entry.getValue()))
-            .toList();
+        return evidenceService.sourceCitations(docs, citeSources);
     }
 
     /**
      * 资料 ID → 资料名（一次查询，避免逐条查库）。
      */
     private Map<Long, String> knowledgeBaseNames(List<Long> ids) {
-        if (ids == null || ids.isEmpty()) {
-            return Map.of();
-        }
-        List<String> names = listService.getKnowledgeBaseNames(ids);
-        Map<Long, String> nameById = new HashMap<>();
-        for (int i = 0; i < ids.size() && i < names.size(); i++) {
-            nameById.put(ids.get(i), names.get(i));
-        }
-        return nameById;
+        return evidenceService.knowledgeBaseNames(ids);
     }
 
     /**
@@ -1316,15 +1290,7 @@ public class KnowledgeBaseQueryService {
     }
 
     private List<RagStreamEvent.Source> sourceCitationsFromKbIds(List<Long> kbIds) {
-        if (!citeSources || kbIds == null || kbIds.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, String> names = knowledgeBaseNames(kbIds);
-        return kbIds.stream()
-            .distinct()
-            .map(kbId -> new RagStreamEvent.Source(
-                kbId, names.getOrDefault(kbId, "未知资料"), 1))
-            .toList();
+        return evidenceService.sourceCitationsFromKbIds(kbIds, citeSources);
     }
 
     private String renderSourcesBlock(List<RagStreamEvent.Source> sources) {

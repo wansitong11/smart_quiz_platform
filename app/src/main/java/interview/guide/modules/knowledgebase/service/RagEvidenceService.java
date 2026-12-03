@@ -7,6 +7,9 @@ import interview.guide.modules.knowledgebase.model.VectorStatus;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
 import interview.guide.modules.knowledgebase.service.scope.ResolvedScope;
 import java.util.LinkedHashSet;
+import java.util.LinkedHashMap;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.Set;
 import org.springframework.ai.document.Document;
@@ -19,16 +22,49 @@ final class RagEvidenceService {
   private final KnowledgeBaseQueryProperties properties;
   private final RagEvidenceReviewService reviewer;
   private final KnowledgeBaseCountService countService;
+  private final KnowledgeBaseListService listService;
 
   RagEvidenceService(OwnerScope ownerScope, KnowledgeBaseRepository repository,
       RagContextAssembler assembler, KnowledgeBaseQueryProperties properties,
-      RagEvidenceReviewService reviewer, KnowledgeBaseCountService countService) {
+      RagEvidenceReviewService reviewer, KnowledgeBaseCountService countService,
+      KnowledgeBaseListService listService) {
     this.ownerScope = ownerScope;
     this.repository = repository;
     this.assembler = assembler;
     this.properties = properties;
     this.reviewer = reviewer;
     this.countService = countService;
+    this.listService = listService;
+  }
+
+  Map<Long, String> knowledgeBaseNames(List<Long> ids) {
+    if (ids == null || ids.isEmpty()) return Map.of();
+    List<String> names = listService.getKnowledgeBaseNames(ids);
+    Map<Long, String> result = new HashMap<>();
+    for (int index = 0; index < ids.size() && index < names.size(); index++) {
+      result.put(ids.get(index), names.get(index));
+    }
+    return result;
+  }
+
+  List<RagStreamEvent.Source> sourceCitations(List<Document> docs, boolean citeSources) {
+    if (!citeSources || docs == null || docs.isEmpty()) return List.of();
+    Map<Long, Integer> hits = new LinkedHashMap<>();
+    for (Document doc : docs) {
+      Long id = RagRetriever.knowledgeBaseIdOf(doc);
+      if (id != null) hits.merge(id, 1, Integer::sum);
+    }
+    if (hits.isEmpty()) return List.of();
+    Map<Long, String> names = knowledgeBaseNames(List.copyOf(hits.keySet()));
+    return hits.entrySet().stream().map(entry -> new RagStreamEvent.Source(
+        entry.getKey(), names.getOrDefault(entry.getKey(), "未知资料"), entry.getValue())).toList();
+  }
+
+  List<RagStreamEvent.Source> sourceCitationsFromKbIds(List<Long> ids, boolean citeSources) {
+    if (!citeSources || ids == null || ids.isEmpty()) return List.of();
+    Map<Long, String> names = knowledgeBaseNames(ids);
+    return ids.stream().distinct().map(id -> new RagStreamEvent.Source(
+        id, names.getOrDefault(id, "未知资料"), 1)).toList();
   }
 
   void countHits(List<Long> ids, RagEvidenceSession session) {

@@ -39,6 +39,7 @@ class PaperUploadOwnerTest {
     MockMultipartFile file = new MockMultipartFile("files", "paper.txt", "text/plain", new byte[] {1});
     PracticePaperEntity existing = new PracticePaperEntity();
     existing.setId(10L);
+    existing.setPageCount(0);
     existing.setInputStatus(AsyncTaskStatus.PENDING);
     when(ownerScope.currentUserId()).thenReturn(42L);
     when(contentTypes.detectContentType(any(byte[].class), anyString())).thenReturn("text/plain");

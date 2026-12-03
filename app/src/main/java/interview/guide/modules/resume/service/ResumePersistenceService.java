@@ -56,11 +56,15 @@ public class ResumePersistenceService {
      * @return 如果存在返回已有的简历实体，否则返回空
      */
     public Optional<PracticePaperEntity> findExistingResume(MultipartFile file) {
+        Long ownerId = ownerScope.currentUserId();
+        if (ownerId == null) {
+            throw new BusinessException(ErrorCode.AUTH_TOKEN_INVALID, "登录状态无效，请重新登录");
+        }
         try {
             String fileHash = fileHashService.calculateHash(file);
             // 去重按"当前用户"维度：别人上传过的同一份文件不影响我上传
             Optional<PracticePaperEntity> existing =
-                resumeRepository.findByFileHashScoped(fileHash, ownerScope.effectiveOwnerId());
+                resumeRepository.findByFileHashScoped(fileHash, ownerId);
             
             if (existing.isPresent()) {
                 log.info("检测到重复简历: hash={}", fileHash);
@@ -82,12 +86,16 @@ public class ResumePersistenceService {
     @Transactional(rollbackFor = Exception.class)
     public PracticePaperEntity saveResume(MultipartFile file, String resumeText,
                                    String storageKey, String storageUrl) {
+        Long ownerId = ownerScope.currentUserId();
+        if (ownerId == null) {
+            throw new BusinessException(ErrorCode.AUTH_TOKEN_INVALID, "登录状态无效，请重新登录");
+        }
         try {
             String fileHash = fileHashService.calculateHash(file);
             
             PracticePaperEntity resume = new PracticePaperEntity();
             resume.setFileHash(fileHash);
-            resume.setOwnerId(ownerScope.currentUserId());
+            resume.setOwnerId(ownerId);
             resume.setOriginalFilename(file.getOriginalFilename());
             resume.setFileSize(file.getSize());
             resume.setContentType(file.getContentType());

@@ -10,7 +10,7 @@ import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO.SessionStatus;
 import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.QuestionGenRequestSnapshot;
+import interview.guide.modules.practice.model.QuestionGenRequestSnapshot;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

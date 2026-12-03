@@ -14,7 +14,7 @@ import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
-import interview.guide.modules.interview.service.InterviewSessionService;
+import interview.guide.modules.practice.service.InterviewSessionService;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.practice.model.RecognitionStatus;
 import lombok.RequiredArgsConstructor;

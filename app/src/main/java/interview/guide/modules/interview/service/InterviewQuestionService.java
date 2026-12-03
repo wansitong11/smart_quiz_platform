@@ -12,7 +12,7 @@ import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.practice.model.HistoricalQuestion;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.interview.skill.InterviewSkillService;
-import interview.guide.modules.interview.skill.InterviewSkillService.CategoryDTO;
+import interview.guide.modules.practice.model.CategoryDTO;
 import interview.guide.modules.interview.skill.InterviewSkillService.SkillDTO;
 import interview.guide.modules.interview.skill.InterviewSkillService.SkillCategoryDTO;
 import org.slf4j.Logger;

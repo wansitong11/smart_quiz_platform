@@ -6,7 +6,7 @@ import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO.SessionStatus;
-import interview.guide.modules.interview.service.InterviewSessionService;
+import interview.guide.modules.practice.service.InterviewSessionService;
 import interview.guide.modules.knowledgebase.model.CreateKnowledgeBaseInterviewRequest;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseInterviewCapacityResponse;

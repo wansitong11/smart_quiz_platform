@@ -13,7 +13,7 @@ import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
-import interview.guide.modules.interview.service.InterviewSessionService;
+import interview.guide.modules.practice.service.InterviewSessionService;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import interview.guide.modules.resume.service.PaperExtractionResult;

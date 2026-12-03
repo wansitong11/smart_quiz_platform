@@ -1,6 +1,6 @@
-package interview.guide.modules.interview.model;
+package interview.guide.modules.practice.model;
 
-import interview.guide.modules.interview.skill.InterviewSkillService.CategoryDTO;
+import interview.guide.modules.practice.model.CategoryDTO;
 
 import java.util.List;
 

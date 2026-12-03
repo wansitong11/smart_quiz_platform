@@ -1,4 +1,4 @@
-package interview.guide.modules.interview.service;
+package interview.guide.modules.practice.service;
 
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 
@@ -14,20 +14,20 @@ import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.infrastructure.redis.InterviewSessionCache.CachedSession;
 import interview.guide.infrastructure.redis.RedisService;
-import interview.guide.modules.interview.listener.EvaluateStreamProducer;
-import interview.guide.modules.interview.listener.InterviewQuestionGenStreamProducer;
-import interview.guide.modules.interview.model.BatchSubmitAnswerRequest;
-import interview.guide.modules.interview.model.BatchSubmitAnswerResponse;
-import interview.guide.modules.interview.model.CreateInterviewRequest;
+import interview.guide.modules.practice.port.EvaluateTaskPort;
+import interview.guide.modules.practice.port.QuestionGenerationTaskPort;
+import interview.guide.modules.practice.model.BatchSubmitAnswerRequest;
+import interview.guide.modules.practice.model.BatchSubmitAnswerResponse;
+import interview.guide.modules.practice.model.CreateInterviewRequest;
 import interview.guide.modules.practice.model.HistoricalQuestion;
 import interview.guide.modules.practice.model.PracticeAnswerEntity;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.QuestionGenRequestSnapshot;
-import interview.guide.modules.interview.model.SubmitAnswerRequest;
-import interview.guide.modules.interview.model.SubmitAnswerResponse;
+import interview.guide.modules.practice.model.QuestionGenRequestSnapshot;
+import interview.guide.modules.practice.model.SubmitAnswerRequest;
+import interview.guide.modules.practice.model.SubmitAnswerResponse;
 import interview.guide.modules.practice.model.InterviewSessionDTO.SessionStatus;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -58,12 +58,12 @@ public class InterviewSessionService {
     private static final String SESSION_WRITE_LOCK_PREFIX = "interview:session:write:";
     private static final Duration CREATE_RESULT_TTL = Duration.ofDays(1);
 
-    private final InterviewQuestionService questionService;
+
     private final InterviewPersistenceService persistenceService;
     private final InterviewSessionCache sessionCache;
     private final ObjectMapper objectMapper;
-    private final EvaluateStreamProducer evaluateStreamProducer;
-    private final InterviewQuestionGenStreamProducer questionGenProducer;
+    private final EvaluateTaskPort evaluateStreamProducer;
+    private final QuestionGenerationTaskPort questionGenProducer;
     private final RedisService redisService;
     private final AiCostControl aiCostControl;
 

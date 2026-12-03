@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.modules.practice.service.InterviewSessionService;
+
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 
 import interview.guide.common.ai.AiCostControl;
@@ -8,7 +10,7 @@ import interview.guide.infrastructure.redis.InterviewSessionCache.CachedSession;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.interview.listener.EvaluateStreamProducer;
 import interview.guide.modules.interview.listener.InterviewQuestionGenStreamProducer;
-import interview.guide.modules.interview.model.CreateInterviewRequest;
+import interview.guide.modules.practice.model.CreateInterviewRequest;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO.SessionStatus;
@@ -60,7 +62,6 @@ class InterviewSessionIdempotencyTest {
   void setUp() {
     objectMapper = new ObjectMapper();
     service = new InterviewSessionService(
-        questionService,
         persistenceService,
         sessionCache,
         objectMapper,

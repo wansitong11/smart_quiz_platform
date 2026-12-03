@@ -6,7 +6,7 @@ import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.modules.practice.model.HistoricalQuestion;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
-import interview.guide.modules.interview.model.QuestionGenRequestSnapshot;
+import interview.guide.modules.practice.model.QuestionGenRequestSnapshot;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

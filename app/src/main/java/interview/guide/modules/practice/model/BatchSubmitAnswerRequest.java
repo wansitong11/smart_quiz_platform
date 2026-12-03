@@ -1,4 +1,4 @@
-package interview.guide.modules.interview.model;
+package interview.guide.modules.practice.model;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;

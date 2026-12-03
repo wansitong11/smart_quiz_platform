@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.listener;
 
+import interview.guide.modules.practice.port.QuestionGenerationTaskPort;
+
 import interview.guide.common.async.AbstractStreamProducer;
 import interview.guide.common.constant.AsyncTaskStreamConstants;
 import interview.guide.infrastructure.redis.RedisService;
@@ -16,7 +18,8 @@ import java.util.Map;
 @Slf4j
 @Component
 public class InterviewQuestionGenStreamProducer
-    extends AbstractStreamProducer<InterviewQuestionGenStreamProducer.QuestionGenTaskPayload> {
+    extends AbstractStreamProducer<InterviewQuestionGenStreamProducer.QuestionGenTaskPayload>
+    implements QuestionGenerationTaskPort {
 
     private final InterviewSessionRepository sessionRepository;
 

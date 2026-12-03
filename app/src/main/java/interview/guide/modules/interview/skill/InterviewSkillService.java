@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.skill;
 
+import interview.guide.modules.practice.model.CategoryDTO;
+
 import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.ai.PromptSanitizer;
 import interview.guide.common.ai.PromptSecurityConstants;
@@ -762,8 +764,5 @@ public class InterviewSkillService {
     /**
      * JD 解析返回分类（可携带 LLM 匹配的 ref/shared 信息，后端会按本地 categoryRefIndex 纠正）
      */
-    public record CategoryDTO(String key, String label, String priority,
-                               String ref, Boolean shared) {}
-
     private record CategoryListDTO(List<CategoryDTO> categories) {}
 }

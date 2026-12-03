@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.skill;
 
+import interview.guide.modules.practice.model.CategoryDTO;
+
 import interview.guide.common.annotation.RateLimit;
 import interview.guide.common.result.Result;
 import jakarta.validation.Valid;
@@ -35,7 +37,7 @@ public class InterviewSkillController {
 
     @PostMapping("/parse-jd")
     @RateLimit(dimension = RateLimit.Dimension.IP, count = 5)
-    public Result<List<InterviewSkillService.CategoryDTO>> parseJd(@Valid @RequestBody ParseJdRequest request) {
+    public Result<List<CategoryDTO>> parseJd(@Valid @RequestBody ParseJdRequest request) {
         return Result.success(skillService.parseJd(request.jdText()));
     }
 

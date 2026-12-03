@@ -8,7 +8,7 @@ import interview.guide.modules.practice.model.PaperTree;
 import interview.guide.modules.practice.model.PracticeAnswerEntity;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
-import interview.guide.modules.interview.service.InterviewSessionService;
+import interview.guide.modules.practice.service.InterviewSessionService;
 import interview.guide.modules.quiz.config.QuizProperties;
 import interview.guide.modules.quiz.model.WrongQuestionEntity;
 import interview.guide.modules.quiz.model.WrongQuestionSnapshot;

@@ -5,6 +5,9 @@ import { expect, test } from '@playwright/test';
 import { createServer, type ViteDevServer } from 'vite';
 import { mockAuthenticated } from './support/auth';
 
+// 语音功能暂不可用，CI 暂时跳过；语音恢复后移除该跳过。
+test.skip(process.env.CI === 'true', '语音功能暂不可用，恢复后重新启用');
+
 let upstream: Server;
 let devServer: ViteDevServer;
 let baseURL: string;

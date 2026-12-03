@@ -26,9 +26,7 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.document.Document;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
@@ -59,30 +57,21 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class KnowledgeBaseQueryService {
     private static final String NO_RESULT_RESPONSE = "抱歉，在选定的知识库中未检索到相关信息。请换一个更具体的关键词或补充上下文后再试。";
-    private static final int MAX_REWRITE_HISTORY_CHAR = 200;
 
     private final LlmProviderRegistry llmProviderRegistry;
     private final RagMetrics ragMetrics;
-    private final KnowledgeBaseVectorService vectorService;
     private final KnowledgeBaseListService listService;
     private final KnowledgeBaseCountService countService;
     private final RagPromptRenderer prompts;
     private final RagRetriever retriever;
     private final RagEvidenceService evidenceService;
     private final RagAnswerService answerService = new RagAnswerService(NO_RESULT_RESPONSE);
-    private final boolean rewriteEnabled;
-    private final boolean mergeOriginalQuery;
     private final int shortQueryLength;
     private final int topkShort;
     private final int topkMedium;
     private final int topkLong;
     private final double minScoreShort;
     private final double minScoreDefault;
-    private final int candidateMultiplier;
-    private final int perKbQuota;
-    private final boolean relevanceEnabled;
-    private final double relevanceMinScore;
-    private final double relevanceMaxScoreDrop;
     private final boolean citeSources;
     private final boolean toolsEnabled;
     private final ConversationHistoryReader historyReader;
@@ -175,7 +164,6 @@ public class KnowledgeBaseQueryService {
             RagEvidenceReviewService evidenceReviewService) throws IOException {
         this.llmProviderRegistry = llmProviderRegistry;
         this.ragMetrics = ragMetrics;
-        this.vectorService = vectorService;
         this.listService = listService;
         this.countService = countService;
         this.ownerScope = ownerScope;
@@ -188,19 +176,12 @@ public class KnowledgeBaseQueryService {
             contextAssembler, queryProperties, evidenceReviewService);
         this.retriever = new RagRetriever(queryProperties, vectorService, ragMetrics,
             llmProviderRegistry, prompts, evidenceService);
-        this.rewriteEnabled = queryProperties.getRewrite().isEnabled();
-        this.mergeOriginalQuery = queryProperties.getSearch().isMergeOriginalQuery();
         this.shortQueryLength = queryProperties.getSearch().getShortQueryLength();
         this.topkShort = queryProperties.getSearch().getTopkShort();
         this.topkMedium = queryProperties.getSearch().getTopkMedium();
         this.topkLong = queryProperties.getSearch().getTopkLong();
         this.minScoreShort = queryProperties.getSearch().getMinScoreShort();
         this.minScoreDefault = queryProperties.getSearch().getMinScoreDefault();
-        this.candidateMultiplier = Math.max(1, queryProperties.getSearch().getCandidateMultiplier());
-        this.perKbQuota = Math.max(1, queryProperties.getSearch().getPerKbQuota());
-        this.relevanceEnabled = queryProperties.getSearch().getRelevance().isEnabled();
-        this.relevanceMinScore = queryProperties.getSearch().getRelevance().getMinScore();
-        this.relevanceMaxScoreDrop = queryProperties.getSearch().getRelevance().getMaxScoreDrop();
         this.citeSources = queryProperties.getSearch().isCiteSources();
         this.historyReader = historyReader;
         this.traceService = traceService;
@@ -1198,22 +1179,6 @@ public class KnowledgeBaseQueryService {
             queryContext.searchParams().minScore()), queryContext.rewriteDurationMs()), scope, attemptedQueries, evidence);
     }
 
-    /**
-     * 召回池大小：topK × multiplier，给「按资料保底」这一步留候选。
-     * 全库检索时如果某一两份资料霸榜，只有放大召回池才可能把别的资料的片段捞进来。
-     */
-    private int poolSize(int topK) {
-        return topK * candidateMultiplier;
-    }
-
-    private static boolean hasValidRelevanceScore(Document document) {
-      if (document == null || document.getScore() == null) {
-        return false;
-      }
-      double score = document.getScore();
-      return Double.isFinite(score) && score >= 0 && score <= 1;
-    }
-
     List<Document> filterRelevantCandidates(List<Document> candidates) {
       return retriever.filterRelevantCandidates(candidates);
     }
@@ -1236,88 +1201,6 @@ public class KnowledgeBaseQueryService {
         return retriever.balanceByKnowledgeBase(candidates, topK);
     }
 
-    /**
-     * 双路召回融合：改写 Query 与原始 Query 各自按相同 Top K/阈值检索一次，
-     * 按 Document ID 去重保留高分，null 分数排后、同分保持改写路优先的稳定顺序，
-     * 按分数降序截取最终 Top K。两路均来自同一向量库与相似度定义，第一版用最大分数融合。
-     */
-    private List<Document> retrieveAndMerge(QueryContext queryContext, ResolvedScope scope,
-                                            List<String> attemptedQueries) {
-        Map<String, Document> merged = new LinkedHashMap<>();
-        int topK = queryContext.searchParams().topK();
-        int poolSize = poolSize(topK);
-        int rewrittenHits = 0;
-        int originalHits = 0;
-        int invalidScoreHits = 0;
-        for (int i = 0; i < 2; i++) {
-            String candidateQuery = queryContext.candidateQueries().get(i);
-            if (candidateQuery.isBlank()) {
-                continue;
-            }
-            if (attemptedQueries != null) {
-                attemptedQueries.add(candidateQuery);
-            }
-            List<Document> docs = vectorService.similaritySearch(
-                candidateQuery, scope.knowledgeBaseIds(), poolSize,
-                queryContext.searchParams().minScore());
-            Set<Long> allowedIds = new LinkedHashSet<>(scope.knowledgeBaseIds());
-            docs = docs.stream().filter(doc -> allowedIds.contains(knowledgeBaseIdOf(doc))).toList();
-            if (i == 0) {
-                rewrittenHits = docs.size();
-            } else {
-                originalHits = docs.size();
-            }
-            for (Document doc : docs) {
-                if (relevanceEnabled && !hasValidRelevanceScore(doc)) {
-                    invalidScoreHits++;
-                    continue;
-                }
-                merged.merge(doc.getId(), doc, KnowledgeBaseQueryService::higherScore);
-            }
-        }
-        List<Document> sorted = merged.values().stream()
-            .sorted(KnowledgeBaseQueryService::scoreDescendingNullsLast)
-            .collect(Collectors.toList());
-        List<Document> result = selectCandidateDocuments(sorted, topK);
-        log.info("RAG 双路融合完成: kbCount={}, rewrittenHits={}, originalHits={}, dedupedHits={}, finalHits={}, topK={}, invalidScoreHits={}",
-            scope.knowledgeBaseIds().size(), rewrittenHits, originalHits, merged.size(),
-            result.size(), topK, invalidScoreHits);
-        ragMetrics.recordRetrievalHits("rewritten", rewrittenHits);
-        ragMetrics.recordRetrievalHits("original", originalHits);
-        ragMetrics.recordRetrievalHits("merged", result.size());
-        return result;
-    }
-
-    private static Document higherScore(Document existing, Document incoming) {
-        Double existingScore = existing.getScore();
-        Double incomingScore = incoming.getScore();
-        if (incomingScore == null) {
-            return existing;
-        }
-        if (existingScore == null || incomingScore > existingScore) {
-            return incoming;
-        }
-        return existing;
-    }
-
-    /**
-     * 分数降序且 null 分数排最后；分数相同时保持"改写 Query 结果优先"的稳定顺序（稳定排序保证）。
-     */
-    private static int scoreDescendingNullsLast(Document a, Document b) {
-        Double scoreA = a.getScore();
-        Double scoreB = b.getScore();
-        if (scoreA == null && scoreB == null) {
-            return 0;
-        }
-        if (scoreA == null) {
-            return 1;
-        }
-        if (scoreB == null) {
-            return -1;
-        }
-        return Double.compare(scoreB, scoreA);
-    }
-
     private SearchParams resolveSearchParams(String question) {
         int compactLength = question.replaceAll("\\s+", "").length();
         if (compactLength <= shortQueryLength) {
@@ -1327,64 +1210,6 @@ public class KnowledgeBaseQueryService {
             return new SearchParams(topkMedium, minScoreDefault);
         }
         return new SearchParams(topkLong, minScoreDefault);
-    }
-
-//    改写
-    private String rewriteQuestion(String question, List<Message> history) {
-        if (!rewriteEnabled) {
-            ragMetrics.recordRewriteFallback("disabled");
-            return question;
-        }
-        if (question.isBlank()) {
-            ragMetrics.recordRewriteFallback("blank");
-            return question;
-        }
-        try {
-            String rewritePrompt = prompts.rewrite(question, formatHistoryForRewrite(history));
-            String rewritten = getChatClient().prompt()
-                .user(rewritePrompt)
-                .call()
-                .content();
-            if (rewritten == null || rewritten.isBlank()) {
-                return question;
-            }
-            String normalized = rewritten.trim();
-            if (normalized.equals(question)) {
-                ragMetrics.recordRewriteFallback("unchanged");
-            }
-            log.info("Query rewrite 完成: originLength={}, rewrittenLength={}, changed={}, historySize={}",
-                question.length(), normalized.length(), !normalized.equals(question), history.size());
-            return normalized;
-        } catch (Exception e) {
-            ragMetrics.recordRewriteFallback("error");
-            log.warn("Query rewrite 失败，使用原问题继续检索: {}",
-                ErrorLogSanitizer.summarize(e), ErrorLogSanitizer.forLogging(e));
-            return question;
-        }
-    }
-
-    /**
-     * 将历史消息格式化为重写 prompt 中的文本摘要。
-     * 每条消息格式：用户: xxx / 助手: xxx
-     */
-    private String formatHistoryForRewrite(List<Message> history) {
-        if (history == null || history.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (Message msg : history) {
-            if (msg instanceof UserMessage) {
-                sb.append("用户: ").append(msg.getText()).append("\n");
-            } else if (msg instanceof AssistantMessage) {
-                // 截断过长的助手回复，避免 rewrite prompt 过长
-                String text = msg.getText();
-                if (text.length() > MAX_REWRITE_HISTORY_CHAR) {
-                    text = text.substring(0, MAX_REWRITE_HISTORY_CHAR) + "...";
-                }
-                sb.append("助手: ").append(text).append("\n");
-            }
-        }
-        return sb.toString().trim();
     }
 
     private boolean hasEffectiveHit(List<Document> docs) {

@@ -3,7 +3,6 @@ package interview.guide.modules.knowledgebase.service;
 import interview.guide.common.ai.AiCallContextHolder;
 import interview.guide.common.ai.AiCallContextHolder.AiCallContext;
 import interview.guide.common.ai.LlmProviderRegistry;
-import interview.guide.common.ai.PromptSecurityConstants;
 import interview.guide.common.ai.AiErrorMessages;
 import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.knowledgebase.metrics.RagMetrics;
@@ -27,22 +26,17 @@ import org.springframework.ai.chat.memory.ChatMemory;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.MessageWindowChatMemory;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
-import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.document.Document;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
-import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SynchronousSink;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -63,33 +57,23 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class KnowledgeBaseQueryService {
     private static final String NO_RESULT_RESPONSE = "抱歉，在选定的知识库中未检索到相关信息。请换一个更具体的关键词或补充上下文后再试。";
-    private static final int STREAM_PROBE_CHARS = 120;
-    private static final int MAX_REWRITE_HISTORY_CHAR = 200;
 
     private final LlmProviderRegistry llmProviderRegistry;
     private final RagMetrics ragMetrics;
-    private final KnowledgeBaseVectorService vectorService;
     private final KnowledgeBaseListService listService;
     private final KnowledgeBaseCountService countService;
-    private final PromptTemplate systemPromptTemplate;
-    private final PromptTemplate userPromptTemplate;
-    private final PromptTemplate rewritePromptTemplate;
-    private final boolean rewriteEnabled;
-    private final boolean mergeOriginalQuery;
+    private final RagPromptRenderer prompts;
+    private final RagRetriever retriever;
+    private final RagEvidenceService evidenceService;
+    private final RagQuerySettlement settlement;
+    private final RagAnswerService answerService = new RagAnswerService(NO_RESULT_RESPONSE);
     private final int shortQueryLength;
     private final int topkShort;
     private final int topkMedium;
     private final int topkLong;
     private final double minScoreShort;
     private final double minScoreDefault;
-    private final int candidateMultiplier;
-    private final int perKbQuota;
-    private final boolean relevanceEnabled;
-    private final double relevanceMinScore;
-    private final double relevanceMaxScoreDrop;
     private final boolean citeSources;
-    private final PromptTemplate agentSystemPromptTemplate;
-    private final PromptTemplate agentUserPromptTemplate;
     private final boolean toolsEnabled;
     private final ConversationHistoryReader historyReader;
     private final RagQueryTraceService traceService;
@@ -100,85 +84,45 @@ public class KnowledgeBaseQueryService {
     private final RagContextAssembler contextAssembler;
     private final KnowledgeBaseQueryProperties queryProperties;
     private final RagEvidenceReviewService evidenceReviewService;
-    private final String citationInstruction;
 
     private static final String CONTEXT_TOO_LONG = "资料片段过长，当前无法完整提供上下文，请缩小检索范围或拆分资料。";
 
     private ResolvedScope authorizeScope(ResolvedScope scope) {
-        if (scope == null) return null;
-        List<Long> accessible = knowledgeBaseRepository.findAccessibleIdsByVectorStatus(
-            ownerScope.effectiveOwnerId(), VectorStatus.COMPLETED);
-        Set<Long> allowed = new LinkedHashSet<>(accessible);
-        List<Long> ids = scope.kind() == RagScopeKind.ALL ? accessible
-            : scope.knowledgeBaseIds().stream().filter(allowed::contains).toList();
-        return new ResolvedScope(scope.kind(), ids, scope.description(), scope.unavailableCount());
+        return evidenceService.authorize(scope, null);
     }
 
     private ResolvedScope authorizeScope(ResolvedScope scope, RagEvidenceSession session) {
-        if (session == null) return authorizeScope(scope);
-        List<Long> accessible = knowledgeBaseRepository.findAccessibleIdsByVectorStatus(
-            session.effectiveOwnerId(), VectorStatus.COMPLETED);
-        Set<Long> allowed = new LinkedHashSet<>(accessible);
-        ResolvedScope original = session.originalScope();
-        if (original.kind() != RagScopeKind.ALL) allowed.retainAll(original.knowledgeBaseIds());
-        List<Long> ids = scope.kind() == RagScopeKind.ALL ? accessible.stream().filter(allowed::contains).toList()
-            : scope.knowledgeBaseIds().stream().filter(allowed::contains).toList();
-        session.reauthorize(new LinkedHashSet<>(ids));
-        return new ResolvedScope(scope.kind(), ids, scope.description(), scope.unavailableCount());
+        return evidenceService.authorize(scope, session);
     }
 
     private RagEvidenceSession evidenceSession(ResolvedScope scope, String question) {
-        if (!queryProperties.getReview().isEnabled()) return null;
-        AiCallContext context = AiCallContextHolder.get();
-        if (context == null) throw RagEvidenceSession.failure("PROVIDER：缺少问答计费上下文");
-        Long owner = ownerScope.effectiveOwnerId();
-        return new RagEvidenceSession(context.userId(), owner, owner == null && ownerScope.isAdmin(),
-            scope, context, question);
+        return evidenceService.session(scope, question);
     }
 
     private RagContextAssembler.PreparedContext prepareReviewedEvidence(List<Document> docs,
         ResolvedScope scope, RagEvidenceSession session) {
-        if (evidenceReviewService == null) throw RagEvidenceSession.failure("PROVIDER：复核服务未配置");
-        synchronized (session) {
-            ResolvedScope authorized = authorizeScope(scope, session);
-            var prepared = contextAssembler.prepareEvidence(docs,
-                new LinkedHashSet<>(authorized.knowledgeBaseIds()), queryProperties.getReview().getMaxUnits(),
-                sectionContextEnabled(), session.budgetSnapshot());
-            return evidenceReviewService.review(session.effectiveQuestion(), prepared, session);
-        }
+        return evidenceService.prepare(docs, scope, session);
     }
 
     private RagContextAssembler.ContextResult assembleContext(List<Document> docs, ResolvedScope scope,
         RagEvidenceSession session) {
-        if (session == null) return assembleContext(docs, authorizeScope(scope));
-        var prepared = prepareReviewedEvidence(docs, scope, session);
-        List<Document> direct = prepared.blocks().stream().filter(RagContextAssembler.EvidenceBlock::direct)
-            .map(RagContextAssembler.EvidenceBlock::document).toList();
-        List<Document> neighbors = prepared.blocks().stream().filter(block -> !block.direct())
-            .map(RagContextAssembler.EvidenceBlock::document).toList();
-        return new RagContextAssembler.ContextResult(prepared.status(), prepared.text(), direct, neighbors,
-            prepared.blocks().stream().map(RagContextAssembler.EvidenceBlock::kbId).distinct().toList(), prepared.tokens());
+        return evidenceService.assemble(docs, scope, session);
     }
 
     private String citationInstruction(RagEvidenceSession session) {
-        return session != null && citeSources ? "\n" + citationInstruction : "";
+        return prompts.citationInstruction(session != null && citeSources);
     }
 
     private String reviewedSuffix(String answer, RagEvidenceSession session) {
-        if (!citeSources || session.failed() || NO_RESULT_RESPONSE.equals(answer)) return "";
-        authorizeScope(session.originalScope(), session);
-        var result = session.citations(answer);
-        return result.warning() + renderSourcesBlock(result.sources());
+        return evidenceService.reviewedSuffix(answer, session, citeSources, NO_RESULT_RESPONSE);
     }
 
     private void countHits(List<Long> ids, RagEvidenceSession session) {
-        List<Long> newIds = session == null ? ids : session.newlyCounted(ids);
-        if (!newIds.isEmpty()) countService.updateQuestionCounts(newIds);
+        evidenceService.countHits(ids, session);
     }
 
     private RagContextAssembler.ContextResult assembleContext(List<Document> docs, ResolvedScope scope) {
-        return contextAssembler.assemble(docs,
-            scope == null ? Set.of() : new LinkedHashSet<>(scope.knowledgeBaseIds()));
+        return evidenceService.assemble(docs, scope);
     }
 
     private boolean sectionContextEnabled() {
@@ -217,7 +161,6 @@ public class KnowledgeBaseQueryService {
             RagEvidenceReviewService evidenceReviewService) throws IOException {
         this.llmProviderRegistry = llmProviderRegistry;
         this.ragMetrics = ragMetrics;
-        this.vectorService = vectorService;
         this.listService = listService;
         this.countService = countService;
         this.ownerScope = ownerScope;
@@ -225,47 +168,24 @@ public class KnowledgeBaseQueryService {
         this.contextAssembler = contextAssembler;
         this.queryProperties = queryProperties;
         this.evidenceReviewService = evidenceReviewService;
-        this.citationInstruction = resourceLoader.getResource("classpath:prompts/knowledgebase-evidence-citations.st")
-            .getContentAsString(StandardCharsets.UTF_8);
-        this.systemPromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getSystemPromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
-        this.userPromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getUserPromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
-        this.rewritePromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getRewritePromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
-        this.rewriteEnabled = queryProperties.getRewrite().isEnabled();
-        this.mergeOriginalQuery = queryProperties.getSearch().isMergeOriginalQuery();
+        this.prompts = new RagPromptRenderer(queryProperties, resourceLoader);
+        this.evidenceService = new RagEvidenceService(ownerScope, knowledgeBaseRepository,
+            contextAssembler, queryProperties, evidenceReviewService, countService, listService);
+        this.retriever = new RagRetriever(queryProperties, vectorService, ragMetrics,
+            llmProviderRegistry, prompts, evidenceService);
         this.shortQueryLength = queryProperties.getSearch().getShortQueryLength();
         this.topkShort = queryProperties.getSearch().getTopkShort();
         this.topkMedium = queryProperties.getSearch().getTopkMedium();
         this.topkLong = queryProperties.getSearch().getTopkLong();
         this.minScoreShort = queryProperties.getSearch().getMinScoreShort();
         this.minScoreDefault = queryProperties.getSearch().getMinScoreDefault();
-        this.candidateMultiplier = Math.max(1, queryProperties.getSearch().getCandidateMultiplier());
-        this.perKbQuota = Math.max(1, queryProperties.getSearch().getPerKbQuota());
-        this.relevanceEnabled = queryProperties.getSearch().getRelevance().isEnabled();
-        this.relevanceMinScore = queryProperties.getSearch().getRelevance().getMinScore();
-        this.relevanceMaxScoreDrop = queryProperties.getSearch().getRelevance().getMaxScoreDrop();
         this.citeSources = queryProperties.getSearch().isCiteSources();
         this.historyReader = historyReader;
         this.traceService = traceService;
+        this.settlement = new RagQuerySettlement(traceService);
         this.knowledgeSearchTool = knowledgeSearchTool;
         this.conversationHistoryTool = conversationHistoryTool;
         this.toolsEnabled = queryProperties.getTools().isEnabled();
-        this.agentSystemPromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getTools().getAgentSystemPromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
-        this.agentUserPromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getTools().getAgentUserPromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
     }
 
     private ChatClient getChatClient() {
@@ -404,18 +324,14 @@ public class KnowledgeBaseQueryService {
      * 构建系统提示词
      */
     private String buildSystemPrompt() {
-        return systemPromptTemplate.render()
-            + PromptSecurityConstants.ANTI_INJECTION_INSTRUCTION;
+        return prompts.system();
     }
 
     /**
      * 构建用户提示词
      */
     private String buildUserPrompt(String context, String question) {
-        Map<String, Object> variables = new HashMap<>();
-        variables.put("context", context);
-        variables.put("question", question);
-        return userPromptTemplate.render(variables);
+        return prompts.user(context, question);
     }
 
     /**
@@ -660,130 +576,16 @@ public class KnowledgeBaseQueryService {
                 context = relevantDocs.stream().map(Document::getText).collect(Collectors.joining("\n\n---\n\n"));
             }
 
-            String systemPrompt = agentSystemPromptTemplate.render(Map.of()) + citationInstruction(evidence);
-            Map<String, Object> variables = new HashMap<>();
-            variables.put("context", context);
-            variables.put("question", normalized);
-            String userPrompt = agentUserPromptTemplate.render(variables);
+            String systemPrompt = prompts.agentSystem() + citationInstruction(evidence);
+            String userPrompt = prompts.agentUser(context, normalized);
 
-            ChatClient chatClient = toolsEnabled
-                ? llmProviderRegistry.getAgentChatClient(llmProvider)
-                : getChatClient();
-            ChatClient.ChatClientRequestSpec spec = chatClient.prompt()
-                .system(systemPrompt)
-                .user(userPrompt);
-            // 对话上下文由 MessageChatMemoryAdvisor 统一注入（ChatMemory），不再手工塞 messages
-            if (sessionId != null) {
-                spec = spec.advisors(advisors -> advisors.param(
-                    ChatMemory.CONVERSATION_ID, String.valueOf(sessionId)));
-            }
-            if (toolsEnabled) {
-                Map<String, Object> toolContext = new HashMap<>();
-                toolContext.put(RagToolContextKeys.SESSION_ID, sessionId == null ? 0L : sessionId);
-                toolContext.put(RagToolContextKeys.SCOPE, scope);
-                toolContext.put(RagToolContextKeys.COLLECTOR, collector);
-                if (evidence != null) toolContext.put(RagToolContextKeys.EVIDENCE_SESSION, evidence);
-                spec = spec.tools(knowledgeSearchTool, conversationHistoryTool)
-                    .toolContext(toolContext);
-            }
-
-            Flux<String> responseFlux = spec.stream().content();
-            log.info("开始工具化问答: scope={}, sessionId={}, toolsEnabled={}, 预检索片段={}",
-                scope.kind(), sessionId, toolsEnabled, relevantDocs.size());
-
-            long generationStart = System.nanoTime();
-            StringBuilder collectedAnswer = new StringBuilder();
-            AtomicBoolean hardFailed = new AtomicBoolean(false);
-            // lambda 需要 effectively final：把预检索结果固定下来
-            // 降级用的普通提示词：保留「对话类问题依据对话记录回答」的例外，但不含工具契约
-            String fallbackSystemPrompt = systemPromptTemplate.render(Map.of()) + citationInstruction(evidence);
-
-            Flux<String> answerStream = normalizeStreamOutput(responseFlux)
-                .handle((String chunk, SynchronousSink<String> sink) -> {
-                    if (evidence != null && evidence.failed()) sink.error(RagEvidenceSession.failure("PROVIDER：工具复核失败"));
-                    else sink.next(chunk);
-                })
-                .doOnNext(collectedAnswer::append)
-                .doOnComplete(() -> {
-                    if (evidence != null && evidence.failed()) throw RagEvidenceSession.failure("PROVIDER：工具复核失败");
-                    boolean rejected = collectedAnswer.isEmpty()
-                        || NO_RESULT_RESPONSE.equals(collectedAnswer.toString());
-                    settle(collector, rejected);
-                    String result = rejected ? "reject" : "success";
-                    ragMetrics.recordRequest("stream", result);
-                    if (rejected) {
-                        ragMetrics.recordRefusal("no_hit");
-                    }
-                    ragMetrics.recordStageDuration("generate", result, System.nanoTime() - generationStart);
-                    ragMetrics.recordStageDuration("total", result, System.nanoTime() - totalStart);
-                    log.info("工具化问答完成: sessionId={}, outcome={}, 工具调用={}",
-                        sessionId, collector.outcome(), collector.toolCalls().size());
-                })
-                .onErrorResume(e -> {
-                    if (evidence != null && (evidence.failed() || !collectedAnswer.isEmpty())) {
-                        hardFailed.set(true);
-                        settle(collector, true, RagQueryTraceEntity.OUTCOME_TOOL_ERROR);
-                        return Flux.just(evidence.failed()
-                            ? "\n\n【中断】资料相关性复核失败，本轮未展示出处，请稍后重试。" : describeFailure(e));
-                    }
-                    // 部分 OpenAI 兼容厂商（如 DashScope）的流式工具调用分片会让 Spring AI 的
-                    // ChunkMerger 抛错——此时降级为「不带工具的流式生成」，上下文里已经有
-                    // 预检索片段与对话记录，用户体验与旧链路一致。
-                    log.warn("工具化问答流式失败，降级为无工具生成: sessionId={}, error={}", sessionId,
-                        ErrorLogSanitizer.summarize(e), ErrorLogSanitizer.forLogging(e));
-                    return streamWithoutTools(fallbackSystemPrompt, userPrompt, sessionId,
-                        collector, totalStart)
-                        .doOnNext(collectedAnswer::append)
-                        .onErrorResume(retryError -> {
-                            hardFailed.set(true);
-                            log.error("无工具降级生成同样失败: sessionId={}, error={}", sessionId,
-                                ErrorLogSanitizer.summarize(retryError),
-                                ErrorLogSanitizer.forLogging(retryError));
-                            // 这是服务不可用，不是「资料里查不到」，轨迹要区分开
-                            settle(collector, true, RagQueryTraceEntity.OUTCOME_TOOL_ERROR);
-                            ragMetrics.recordRequest("stream", "error");
-                            ragMetrics.recordStageDuration("total", "error", System.nanoTime() - totalStart);
-                            // 尽量给出真实原因（额度不足 / 密钥无效 / 网络不通），
-                            // 而不是笼统的"服务不可用"，否则用户会误以为是网络问题
-                            return Flux.just(describeFailure(retryError));
-                        });
-                });
-
-            // 出处必须等回答结束再算：工具是在流式过程中被调用的，
-            // 只有在那一刻才知道模型额外检索到了哪些资料。
-            return answerStream.concatWith(Flux.defer(() -> {
-                if (hardFailed.get() || evidence != null && evidence.failed() || collectedAnswer.isEmpty()
-                    || NO_RESULT_RESPONSE.equals(collectedAnswer.toString())) {
-                    return Flux.empty();
-                }
-                // 只用了「查对话记录」的工具时，预检索片段与本次回答无关，不标出处
-                boolean onlyHistoryTool = !collector.toolCalls().isEmpty()
-                    && collector.toolCalls().stream()
-                        .allMatch(call -> "get_conversation_history".equals(call.name()));
-                if (onlyHistoryTool) {
-                    return Flux.empty();
-                }
-                if (evidence != null) {
-                    if (!citeSources) return Flux.empty();
-                    authorizeScope(scope, evidence);
-                    var cited = evidence.citations(collectedAnswer.toString());
-                    if (sourcesConsumer != null && !cited.sources().isEmpty()) sourcesConsumer.accept(cited.sources());
-                    String suffix = cited.warning() + (appendSourcesToAnswer ? renderSourcesBlock(cited.sources()) : "");
-                    return suffix.isBlank() ? Flux.empty() : Flux.just(suffix);
-                }
-                Map<Long, Integer> counts = collector.directHitCounts();
-                Map<Long, String> names = knowledgeBaseNames(List.copyOf(counts.keySet()));
-                List<RagStreamEvent.Source> sources = !citeSources ? List.of()
-                    : counts.entrySet().stream().map(entry -> new RagStreamEvent.Source(
-                        entry.getKey(), names.getOrDefault(entry.getKey(), "未知资料"), entry.getValue())).toList();
-                if (sourcesConsumer != null) {
-                    sourcesConsumer.accept(sources);
-                }
-                if (!appendSourcesToAnswer || sources.isEmpty()) {
-                    return Flux.empty();
-                }
-                return Flux.just(renderSourcesBlock(sources));
-            }));
+            var request = new AnswerRequest(scope, sessionId, llmProvider, systemPrompt, userPrompt,
+                () -> prompts.fallbackSystem() + citationInstruction(evidence), collector, evidence,
+                sourcesConsumer, appendSourcesToAnswer);
+            var generation = answerService.streamAnswer(request, toolsEnabled, relevantDocs.size(), totalStart,
+                llmProviderRegistry, settlement, ragMetrics, knowledgeSearchTool, conversationHistoryTool,
+                this::describeFailure);
+            return answerService.appendSources(request, generation, citeSources, evidenceService);
         } catch (Exception e) {
             log.error("工具化问答启动失败: sessionId={}, error={}", sessionId,
                 ErrorLogSanitizer.summarize(e), ErrorLogSanitizer.forLogging(e));
@@ -801,26 +603,14 @@ public class KnowledgeBaseQueryService {
      * </p>
      */
     private void settle(RagQueryTraceCollector collector, boolean rejected) {
-        settle(collector, rejected, null);
+        settlement.settle(collector, rejected);
     }
 
     /**
      * @param forcedOutcome 非空时强制使用该结果（用于区分「查不到」与「服务错误」）
      */
     private void settle(RagQueryTraceCollector collector, boolean rejected, String forcedOutcome) {
-        if (!collector.toolCalls().isEmpty() && !collector.toolError()) {
-            collector.markIntent(RagQueryTraceEntity.INTENT_TOOL);
-        }
-        if (forcedOutcome != null) {
-            collector.markOutcome(forcedOutcome);
-        } else if (!rejected) {
-            collector.markOutcome(RagQueryTraceEntity.OUTCOME_ANSWERED);
-        } else if (collector.toolError()) {
-            collector.markOutcome(RagQueryTraceEntity.OUTCOME_TOOL_ERROR);
-        } else {
-            collector.markOutcome(RagQueryTraceEntity.OUTCOME_NO_HIT);
-        }
-        traceService.recordAsync(collector);
+        settlement.settle(collector, rejected, forcedOutcome);
     }
 
     /**
@@ -830,36 +620,8 @@ public class KnowledgeBaseQueryService {
     private Flux<String> streamWithoutTools(String systemPrompt, String userPrompt,
                                             Long sessionId,
                                             RagQueryTraceCollector collector, long totalStart) {
-        collector.markIntent(RagQueryTraceEntity.INTENT_FALLBACK);
-
-        // 仍用 agent 客户端（保留 ChatMemory 注入），只是这一轮不挂工具
-        ChatClient.ChatClientRequestSpec spec = llmProviderRegistry
-            .getAgentChatClient(null).prompt()
-            .system(systemPrompt)
-            .user(userPrompt);
-        if (sessionId != null) {
-            spec = spec.advisors(advisors -> advisors.param(
-                ChatMemory.CONVERSATION_ID, String.valueOf(sessionId)));
-        }
-
-        StringBuilder collected = new StringBuilder();
-        long generationStart = System.nanoTime();
-        return normalizeStreamOutput(spec.stream().content())
-            .doOnNext(collected::append)
-            .doOnComplete(() -> {
-                boolean rejected = collected.isEmpty()
-                    || NO_RESULT_RESPONSE.equals(collected.toString());
-                settle(collector, rejected);
-                String result = rejected ? "reject" : "success";
-                ragMetrics.recordRequest("stream", result);
-                if (rejected) {
-                    ragMetrics.recordRefusal("no_hit");
-                }
-                ragMetrics.recordStageDuration("generate", result, System.nanoTime() - generationStart);
-                ragMetrics.recordStageDuration("total", result, System.nanoTime() - totalStart);
-                log.info("无工具降级生成完成: sessionId={}, outcome={}, 长度={}",
-                    sessionId, collector.outcome(), collected.length());
-            });
+        return answerService.streamWithoutTools(systemPrompt, userPrompt, sessionId, collector,
+            totalStart, llmProviderRegistry, settlement, ragMetrics);
     }
 
     /**
@@ -1230,16 +992,9 @@ public class KnowledgeBaseQueryService {
     }
 
     private QueryContext buildQueryContext(String originalQuestion, List<Message> history) {
-        String normalizedQuestion = normalizeQuestion(originalQuestion);
-        long rewriteStart = System.nanoTime();
-        String rewrittenQuestion = rewriteQuestion(normalizedQuestion, history);
-        long rewriteDurationMs = (System.nanoTime() - rewriteStart) / 1_000_000;
-        Set<String> candidates = new LinkedHashSet<>();
-        candidates.add(rewrittenQuestion);
-        candidates.add(normalizedQuestion);
-
-        SearchParams searchParams = resolveSearchParams(normalizedQuestion);
-        return new QueryContext(normalizedQuestion, new ArrayList<>(candidates), searchParams, rewriteDurationMs);
+        var context = retriever.buildQueryContext(originalQuestion, history);
+        return new QueryContext(context.originalQuestion(), context.candidateQueries(),
+            new SearchParams(context.searchParams().topK(), context.searchParams().minScore()), context.rewriteDurationMs());
     }
 
     private List<Message> sanitizeHistory(List<Message> history) {
@@ -1266,88 +1021,17 @@ public class KnowledgeBaseQueryService {
 
     private List<Document> retrieveRelevantDocs(QueryContext queryContext, ResolvedScope scope,
         List<String> attemptedQueries, RagEvidenceSession evidence) {
-        scope = authorizeScope(scope, evidence);
-        if (scope == null || scope.knowledgeBaseIds().isEmpty()) return List.of();
-        List<String> candidates = queryContext.candidateQueries();
-        if (mergeOriginalQuery && candidates.size() > 1
-                && !candidates.get(0).equals(candidates.get(1))) {
-            return retrieveAndMerge(queryContext, scope, attemptedQueries);
-        }
-        int topK = queryContext.searchParams().topK();
-        int poolSize = poolSize(topK);
-        for (int i = 0; i < candidates.size(); i++) {
-            String candidateQuery = candidates.get(i);
-            if (candidateQuery.isBlank()) {
-                continue;
-            }
-            if (attemptedQueries != null) {
-                attemptedQueries.add(candidateQuery);
-            }
-            long startNanos = System.nanoTime();
-            List<Document> candidatesDocs = vectorService.similaritySearch(
-                candidateQuery,
-                scope.knowledgeBaseIds(),
-                poolSize,
-                queryContext.searchParams().minScore()
-            );
-            Set<Long> allowedIds = new LinkedHashSet<>(scope.knowledgeBaseIds());
-            candidatesDocs = candidatesDocs.stream()
-                .filter(doc -> allowedIds.contains(knowledgeBaseIdOf(doc))).toList();
-            List<Document> docs = selectCandidateDocuments(candidatesDocs, topK);
-            long durationMs = (System.nanoTime() - startNanos) / 1_000_000;
-            log.info("RAG 检索完成: scope={}, kbCount={}, questionLength={}, queryVariant={}, "
-                    + "poolSize={}, hits={}, durationMs={}",
-                scope.kind(), scope.knowledgeBaseIds().size(), candidateQuery.length(),
-                i == 0 ? "rewritten" : "original", poolSize, docs.size(), durationMs);
-            if (hasEffectiveHit(docs)) {
-                ragMetrics.recordRetrievalHits("single", docs.size());
-                return docs;
-            }
-        }
-        return List.of();
-    }
-
-    /**
-     * 召回池大小：topK × multiplier，给「按资料保底」这一步留候选。
-     * 全库检索时如果某一两份资料霸榜，只有放大召回池才可能把别的资料的片段捞进来。
-     */
-    private int poolSize(int topK) {
-        return topK * candidateMultiplier;
-    }
-
-    private static boolean hasValidRelevanceScore(Document document) {
-      if (document == null || document.getScore() == null) {
-        return false;
-      }
-      double score = document.getScore();
-      return Double.isFinite(score) && score >= 0 && score <= 1;
+        return retriever.retrieve(new RagRetriever.QueryContext(queryContext.originalQuestion(),
+            queryContext.candidateQueries(), new RagRetriever.SearchParams(queryContext.searchParams().topK(),
+            queryContext.searchParams().minScore()), queryContext.rewriteDurationMs()), scope, attemptedQueries, evidence);
     }
 
     List<Document> filterRelevantCandidates(List<Document> candidates) {
-      if (candidates == null || candidates.isEmpty()) {
-        return List.of();
-      }
-      if (!relevanceEnabled) {
-        return candidates;
-      }
-      List<Document> valid = candidates.stream()
-          .filter(KnowledgeBaseQueryService::hasValidRelevanceScore)
-          .sorted(KnowledgeBaseQueryService::scoreDescendingNullsLast)
-          .toList();
-      Double topScore = valid.isEmpty() ? null : valid.getFirst().getScore();
-      Double effectiveMinScore = topScore == null ? null
-          : Math.max(relevanceMinScore, topScore - relevanceMaxScoreDrop);
-      List<Document> passed = effectiveMinScore == null ? List.of() : valid.stream()
-          .filter(document -> document.getScore() >= effectiveMinScore).toList();
-      log.info("RAG 相关性筛选: enabled=true, candidates={}, invalidScores={}, topScore={}, "
-              + "effectiveMinScore={}, passed={}, rejected={}",
-          candidates.size(), candidates.size() - valid.size(), topScore, effectiveMinScore,
-          passed.size(), candidates.size() - passed.size());
-      return passed;
+      return retriever.filterRelevantCandidates(candidates);
     }
 
     List<Document> selectCandidateDocuments(List<Document> candidates, int topK) {
-      return balanceByKnowledgeBase(filterRelevantCandidates(candidates), topK);
+      return retriever.selectCandidateDocuments(candidates, topK);
     }
 
     /**
@@ -1361,126 +1045,7 @@ public class KnowledgeBaseQueryService {
      * </p>
      */
     List<Document> balanceByKnowledgeBase(List<Document> candidates, int topK) {
-        if (candidates == null || candidates.isEmpty() || candidates.size() <= topK) {
-            return candidates == null ? List.of() : candidates;
-        }
-
-        Map<Long, List<Document>> byKnowledgeBase = new LinkedHashMap<>();
-        for (Document doc : candidates) {
-            Long kbId = knowledgeBaseIdOf(doc);
-            if (kbId != null) {
-                byKnowledgeBase.computeIfAbsent(kbId, key -> new ArrayList<>()).add(doc);
-            }
-        }
-        // 单库（或拿不到来源）：不做均衡，直接取 topK
-        if (byKnowledgeBase.size() <= 1) {
-            return candidates.stream().limit(topK).toList();
-        }
-
-        List<Document> picked = new ArrayList<>();
-        Set<String> pickedIds = new LinkedHashSet<>();
-        for (List<Document> docs : byKnowledgeBase.values()) {
-            for (int i = 0; i < Math.min(perKbQuota, docs.size()) && picked.size() < topK; i++) {
-                Document doc = docs.get(i);
-                if (pickedIds.add(doc.getId())) {
-                    picked.add(doc);
-                }
-            }
-        }
-        for (Document doc : candidates) {
-            if (picked.size() >= topK) {
-                break;
-            }
-            if (pickedIds.add(doc.getId())) {
-                picked.add(doc);
-            }
-        }
-        return picked.stream()
-            .sorted(KnowledgeBaseQueryService::scoreDescendingNullsLast)
-            .limit(topK)
-            .toList();
-    }
-
-    /**
-     * 双路召回融合：改写 Query 与原始 Query 各自按相同 Top K/阈值检索一次，
-     * 按 Document ID 去重保留高分，null 分数排后、同分保持改写路优先的稳定顺序，
-     * 按分数降序截取最终 Top K。两路均来自同一向量库与相似度定义，第一版用最大分数融合。
-     */
-    private List<Document> retrieveAndMerge(QueryContext queryContext, ResolvedScope scope,
-                                            List<String> attemptedQueries) {
-        Map<String, Document> merged = new LinkedHashMap<>();
-        int topK = queryContext.searchParams().topK();
-        int poolSize = poolSize(topK);
-        int rewrittenHits = 0;
-        int originalHits = 0;
-        int invalidScoreHits = 0;
-        for (int i = 0; i < 2; i++) {
-            String candidateQuery = queryContext.candidateQueries().get(i);
-            if (candidateQuery.isBlank()) {
-                continue;
-            }
-            if (attemptedQueries != null) {
-                attemptedQueries.add(candidateQuery);
-            }
-            List<Document> docs = vectorService.similaritySearch(
-                candidateQuery, scope.knowledgeBaseIds(), poolSize,
-                queryContext.searchParams().minScore());
-            Set<Long> allowedIds = new LinkedHashSet<>(scope.knowledgeBaseIds());
-            docs = docs.stream().filter(doc -> allowedIds.contains(knowledgeBaseIdOf(doc))).toList();
-            if (i == 0) {
-                rewrittenHits = docs.size();
-            } else {
-                originalHits = docs.size();
-            }
-            for (Document doc : docs) {
-                if (relevanceEnabled && !hasValidRelevanceScore(doc)) {
-                    invalidScoreHits++;
-                    continue;
-                }
-                merged.merge(doc.getId(), doc, KnowledgeBaseQueryService::higherScore);
-            }
-        }
-        List<Document> sorted = merged.values().stream()
-            .sorted(KnowledgeBaseQueryService::scoreDescendingNullsLast)
-            .collect(Collectors.toList());
-        List<Document> result = selectCandidateDocuments(sorted, topK);
-        log.info("RAG 双路融合完成: kbCount={}, rewrittenHits={}, originalHits={}, dedupedHits={}, finalHits={}, topK={}, invalidScoreHits={}",
-            scope.knowledgeBaseIds().size(), rewrittenHits, originalHits, merged.size(),
-            result.size(), topK, invalidScoreHits);
-        ragMetrics.recordRetrievalHits("rewritten", rewrittenHits);
-        ragMetrics.recordRetrievalHits("original", originalHits);
-        ragMetrics.recordRetrievalHits("merged", result.size());
-        return result;
-    }
-
-    private static Document higherScore(Document existing, Document incoming) {
-        Double existingScore = existing.getScore();
-        Double incomingScore = incoming.getScore();
-        if (incomingScore == null) {
-            return existing;
-        }
-        if (existingScore == null || incomingScore > existingScore) {
-            return incoming;
-        }
-        return existing;
-    }
-
-    /**
-     * 分数降序且 null 分数排最后；分数相同时保持"改写 Query 结果优先"的稳定顺序（稳定排序保证）。
-     */
-    private static int scoreDescendingNullsLast(Document a, Document b) {
-        Double scoreA = a.getScore();
-        Double scoreB = b.getScore();
-        if (scoreA == null && scoreB == null) {
-            return 0;
-        }
-        if (scoreA == null) {
-            return 1;
-        }
-        if (scoreB == null) {
-            return -1;
-        }
-        return Double.compare(scoreB, scoreA);
+        return retriever.balanceByKnowledgeBase(candidates, topK);
     }
 
     private SearchParams resolveSearchParams(String question) {
@@ -1492,67 +1057,6 @@ public class KnowledgeBaseQueryService {
             return new SearchParams(topkMedium, minScoreDefault);
         }
         return new SearchParams(topkLong, minScoreDefault);
-    }
-
-//    改写
-    private String rewriteQuestion(String question, List<Message> history) {
-        if (!rewriteEnabled) {
-            ragMetrics.recordRewriteFallback("disabled");
-            return question;
-        }
-        if (question.isBlank()) {
-            ragMetrics.recordRewriteFallback("blank");
-            return question;
-        }
-        try {
-            Map<String, Object> variables = new HashMap<>();
-            variables.put("question", question);
-            variables.put("history", formatHistoryForRewrite(history));
-            String rewritePrompt = rewritePromptTemplate.render(variables);
-            String rewritten = getChatClient().prompt()
-                .user(rewritePrompt)
-                .call()
-                .content();
-            if (rewritten == null || rewritten.isBlank()) {
-                return question;
-            }
-            String normalized = rewritten.trim();
-            if (normalized.equals(question)) {
-                ragMetrics.recordRewriteFallback("unchanged");
-            }
-            log.info("Query rewrite 完成: originLength={}, rewrittenLength={}, changed={}, historySize={}",
-                question.length(), normalized.length(), !normalized.equals(question), history.size());
-            return normalized;
-        } catch (Exception e) {
-            ragMetrics.recordRewriteFallback("error");
-            log.warn("Query rewrite 失败，使用原问题继续检索: {}",
-                ErrorLogSanitizer.summarize(e), ErrorLogSanitizer.forLogging(e));
-            return question;
-        }
-    }
-
-    /**
-     * 将历史消息格式化为重写 prompt 中的文本摘要。
-     * 每条消息格式：用户: xxx / 助手: xxx
-     */
-    private String formatHistoryForRewrite(List<Message> history) {
-        if (history == null || history.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (Message msg : history) {
-            if (msg instanceof UserMessage) {
-                sb.append("用户: ").append(msg.getText()).append("\n");
-            } else if (msg instanceof AssistantMessage) {
-                // 截断过长的助手回复，避免 rewrite prompt 过长
-                String text = msg.getText();
-                if (text.length() > MAX_REWRITE_HISTORY_CHAR) {
-                    text = text.substring(0, MAX_REWRITE_HISTORY_CHAR) + "...";
-                }
-                sb.append("助手: ").append(text).append("\n");
-            }
-        }
-        return sb.toString().trim();
     }
 
     private boolean hasEffectiveHit(List<Document> docs) {
@@ -1584,17 +1088,7 @@ public class KnowledgeBaseQueryService {
      * 本轮实际命中的资料（去重，保持首次出现顺序）——用于提问计数归位与出处。
      */
     List<Long> hitKnowledgeBaseIds(List<Document> docs) {
-        if (docs == null || docs.isEmpty()) {
-            return List.of();
-        }
-        Set<Long> ids = new LinkedHashSet<>();
-        for (Document doc : docs) {
-            Long id = knowledgeBaseIdOf(doc);
-            if (id != null) {
-                ids.add(id);
-            }
-        }
-        return List.copyOf(ids);
+        return evidenceService.hitKnowledgeBaseIds(docs);
     }
 
     /**
@@ -1628,40 +1122,14 @@ public class KnowledgeBaseQueryService {
     }
 
     private List<RagStreamEvent.Source> sourceCitations(List<Document> docs) {
-        if (!citeSources || docs == null || docs.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, Integer> hitsByKnowledgeBase = new LinkedHashMap<>();
-        for (Document doc : docs) {
-            Long id = knowledgeBaseIdOf(doc);
-            if (id != null) {
-                hitsByKnowledgeBase.merge(id, 1, Integer::sum);
-            }
-        }
-        if (hitsByKnowledgeBase.isEmpty()) {
-            return List.of();
-        }
-
-        Map<Long, String> nameById = knowledgeBaseNames(List.copyOf(hitsByKnowledgeBase.keySet()));
-        return hitsByKnowledgeBase.entrySet().stream()
-            .map(entry -> new RagStreamEvent.Source(
-                entry.getKey(), nameById.getOrDefault(entry.getKey(), "未知资料"), entry.getValue()))
-            .toList();
+        return evidenceService.sourceCitations(docs, citeSources);
     }
 
     /**
      * 资料 ID → 资料名（一次查询，避免逐条查库）。
      */
     private Map<Long, String> knowledgeBaseNames(List<Long> ids) {
-        if (ids == null || ids.isEmpty()) {
-            return Map.of();
-        }
-        List<String> names = listService.getKnowledgeBaseNames(ids);
-        Map<Long, String> nameById = new HashMap<>();
-        for (int i = 0; i < ids.size() && i < names.size(); i++) {
-            nameById.put(ids.get(i), names.get(i));
-        }
-        return nameById;
+        return evidenceService.knowledgeBaseNames(ids);
     }
 
     /**
@@ -1673,30 +1141,11 @@ public class KnowledgeBaseQueryService {
     }
 
     private List<RagStreamEvent.Source> sourceCitationsFromKbIds(List<Long> kbIds) {
-        if (!citeSources || kbIds == null || kbIds.isEmpty()) {
-            return List.of();
-        }
-        Map<Long, String> names = knowledgeBaseNames(kbIds);
-        return kbIds.stream()
-            .distinct()
-            .map(kbId -> new RagStreamEvent.Source(
-                kbId, names.getOrDefault(kbId, "未知资料"), 1))
-            .toList();
+        return evidenceService.sourceCitationsFromKbIds(kbIds, citeSources);
     }
 
     private String renderSourcesBlock(List<RagStreamEvent.Source> sources) {
-        if (sources == null || sources.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder("\n\n**出处**\n");
-        for (RagStreamEvent.Source source : sources) {
-            sb.append("- 《").append(source.name()).append("》");
-            if (source.segments() > 1) {
-                sb.append("（").append(source.segments()).append(" 段）");
-            }
-            sb.append('\n');
-        }
-        return sb.toString();
+        return evidenceService.renderSourcesBlock(sources);
     }
 
     /**
@@ -1708,22 +1157,7 @@ public class KnowledgeBaseQueryService {
     }
 
     private String normalizeAnswer(String answer) {
-        if (answer == null || answer.isBlank()) {
-            return NO_RESULT_RESPONSE;
-        }
-        String normalized = answer.trim();
-        if (isNoResultLike(normalized)) {
-            return NO_RESULT_RESPONSE;
-        }
-        return normalized;
-    }
-
-    private boolean isNoResultLike(String text) {
-        return text.contains("没有找到相关信息")
-            || text.contains("未检索到相关信息")
-            || text.contains("信息不足")
-            || text.contains("超出知识库范围")
-            || text.contains("无法根据提供内容回答");
+        return answerService.normalizeAnswer(answer);
     }
 
     /**
@@ -1732,58 +1166,7 @@ public class KnowledgeBaseQueryService {
      * - 非无信息：尽快释放缓冲并继续实时透传
      */
     private Flux<String> normalizeStreamOutput(Flux<String> rawFlux) {
-        return Flux.create(sink -> {
-            StringBuilder probeBuffer = new StringBuilder();
-            AtomicBoolean passthrough = new AtomicBoolean(false);
-            AtomicBoolean completed = new AtomicBoolean(false);
-            final Disposable[] disposableRef = new Disposable[1];
-
-            disposableRef[0] = rawFlux.subscribe(
-                chunk -> {
-                    if (completed.get() || sink.isCancelled()) {
-                        return;
-                    }
-                    if (passthrough.get()) {
-                        sink.next(chunk);
-                        return;
-                    }
-
-                    probeBuffer.append(chunk);
-                    String probeText = probeBuffer.toString();
-                    if (isNoResultLike(probeText)) {
-                        completed.set(true);
-                        sink.next(NO_RESULT_RESPONSE);
-                        sink.complete();
-                        if (disposableRef[0] != null) {
-                            disposableRef[0].dispose();
-                        }
-                        return;
-                    }
-
-                    if (probeBuffer.length() >= STREAM_PROBE_CHARS) {
-                        passthrough.set(true);
-                        sink.next(probeText);
-                        probeBuffer.setLength(0);
-                    }
-                },
-                sink::error,
-                () -> {
-                    if (completed.get() || sink.isCancelled()) {
-                        return;
-                    }
-                    if (!passthrough.get()) {
-                        sink.next(normalizeAnswer(probeBuffer.toString()));
-                    }
-                    sink.complete();
-                }
-            );
-
-            sink.onCancel(() -> {
-                if (disposableRef[0] != null) {
-                    disposableRef[0].dispose();
-                }
-            });
-        });
+        return answerService.normalizeStreamOutput(rawFlux);
     }
 
     private record SearchParams(int topK, double minScore) {

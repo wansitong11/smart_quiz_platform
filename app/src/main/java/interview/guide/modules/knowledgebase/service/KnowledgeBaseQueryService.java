@@ -33,7 +33,6 @@ import org.springframework.ai.document.Document;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
 import org.springframework.beans.factory.annotation.Autowired;
-import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.SynchronousSink;
 import org.springframework.security.core.context.SecurityContext;
@@ -60,7 +59,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 @Service
 public class KnowledgeBaseQueryService {
     private static final String NO_RESULT_RESPONSE = "抱歉，在选定的知识库中未检索到相关信息。请换一个更具体的关键词或补充上下文后再试。";
-    private static final int STREAM_PROBE_CHARS = 120;
     private static final int MAX_REWRITE_HISTORY_CHAR = 200;
 
     private final LlmProviderRegistry llmProviderRegistry;
@@ -71,6 +69,7 @@ public class KnowledgeBaseQueryService {
     private final RagPromptRenderer prompts;
     private final RagRetriever retriever;
     private final RagEvidenceService evidenceService;
+    private final RagAnswerService answerService = new RagAnswerService(NO_RESULT_RESPONSE);
     private final boolean rewriteEnabled;
     private final boolean mergeOriginalQuery;
     private final int shortQueryLength;
@@ -1583,22 +1582,7 @@ public class KnowledgeBaseQueryService {
     }
 
     private String normalizeAnswer(String answer) {
-        if (answer == null || answer.isBlank()) {
-            return NO_RESULT_RESPONSE;
-        }
-        String normalized = answer.trim();
-        if (isNoResultLike(normalized)) {
-            return NO_RESULT_RESPONSE;
-        }
-        return normalized;
-    }
-
-    private boolean isNoResultLike(String text) {
-        return text.contains("没有找到相关信息")
-            || text.contains("未检索到相关信息")
-            || text.contains("信息不足")
-            || text.contains("超出知识库范围")
-            || text.contains("无法根据提供内容回答");
+        return answerService.normalizeAnswer(answer);
     }
 
     /**
@@ -1607,58 +1591,7 @@ public class KnowledgeBaseQueryService {
      * - 非无信息：尽快释放缓冲并继续实时透传
      */
     private Flux<String> normalizeStreamOutput(Flux<String> rawFlux) {
-        return Flux.create(sink -> {
-            StringBuilder probeBuffer = new StringBuilder();
-            AtomicBoolean passthrough = new AtomicBoolean(false);
-            AtomicBoolean completed = new AtomicBoolean(false);
-            final Disposable[] disposableRef = new Disposable[1];
-
-            disposableRef[0] = rawFlux.subscribe(
-                chunk -> {
-                    if (completed.get() || sink.isCancelled()) {
-                        return;
-                    }
-                    if (passthrough.get()) {
-                        sink.next(chunk);
-                        return;
-                    }
-
-                    probeBuffer.append(chunk);
-                    String probeText = probeBuffer.toString();
-                    if (isNoResultLike(probeText)) {
-                        completed.set(true);
-                        sink.next(NO_RESULT_RESPONSE);
-                        sink.complete();
-                        if (disposableRef[0] != null) {
-                            disposableRef[0].dispose();
-                        }
-                        return;
-                    }
-
-                    if (probeBuffer.length() >= STREAM_PROBE_CHARS) {
-                        passthrough.set(true);
-                        sink.next(probeText);
-                        probeBuffer.setLength(0);
-                    }
-                },
-                sink::error,
-                () -> {
-                    if (completed.get() || sink.isCancelled()) {
-                        return;
-                    }
-                    if (!passthrough.get()) {
-                        sink.next(normalizeAnswer(probeBuffer.toString()));
-                    }
-                    sink.complete();
-                }
-            );
-
-            sink.onCancel(() -> {
-                if (disposableRef[0] != null) {
-                    disposableRef[0].dispose();
-                }
-            });
-        });
+        return answerService.normalizeStreamOutput(rawFlux);
     }
 
     private record SearchParams(int topK, double minScore) {

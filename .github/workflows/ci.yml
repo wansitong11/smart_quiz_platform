@@ -35,6 +35,8 @@ jobs:
           cache: gradle
 
       - name: Run backend tests
+        env:
+          SPRING_AI_OPENAI_API_KEY: test-placeholder
         run: ./gradlew :app:test --no-daemon
 
   frontend:

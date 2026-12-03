@@ -51,6 +51,10 @@ public class Result<T> {
     public static <T> Result<T> error(ErrorCode errorCode, String message) {
         return new Result<>(errorCode.getCode(), message, null);
     }
+
+    public static <T> Result<T> error(Integer code, String message, T data) {
+        return new Result<>(code, message, data);
+    }
     
     // ========== 辅助方法 ==========
     

@@ -46,6 +46,7 @@ public enum ErrorCode {
     INTERVIEW_ANSWER_SAVE_FAILED(3008, "面试答案保存失败"),
     INTERVIEW_QUESTION_INSUFFICIENT(3009, "符合条件的面试问题不足"),
     SYSTEM_BUSY(3010, "系统繁忙，请稍后重试"),
+    INTERVIEW_ANSWER_REVISION_CONFLICT(3011, "答案已被其他设备更新"),
     
     // ========== 存储模块错误 4xxx ==========
     STORAGE_UPLOAD_FAILED(4001, "文件上传失败"),

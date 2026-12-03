@@ -140,6 +140,12 @@ public class PracticePaperEntity {
     @Column(name = "input_task_id", length = 36)
     private String inputTaskId;
 
+    @Column(name = "input_upload_status", length = 20)
+    private String inputUploadStatus;
+
+    @Column(name = "input_upload_attempt_id", length = 36)
+    private String inputUploadAttemptId;
+
     @Column(name = "input_billing_date")
     private java.time.LocalDate inputBillingDate;
 

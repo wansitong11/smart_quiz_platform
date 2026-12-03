@@ -295,7 +295,8 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.inputStatus = 'PROCESSING', "
         + "r.inputAttemptId = :attemptId, r.inputUpdatedAt = :now "
-        + "WHERE r.id = :id AND r.inputStatus = 'PENDING' AND r.inputTaskId = :taskId")
+        + "WHERE r.id = :id AND r.inputStatus = 'PENDING' AND r.inputTaskId = :taskId "
+        + "AND r.inputUploadStatus = 'UPLOADED'")
     int tryMarkInputProcessing(@Param("id") Long id, @Param("attemptId") String attemptId,
                                @Param("taskId") String taskId,
                                @Param("now") LocalDateTime now);
@@ -389,9 +390,16 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
 
     @Query("SELECT r FROM PracticePaperEntity r WHERE r.inputStatus = :status "
         + "AND r.inputTaskId IS NOT NULL "
+        + "AND r.inputUploadStatus = 'UPLOADED' "
         + "AND r.inputUpdatedAt < :threshold ORDER BY r.inputUpdatedAt ASC")
     List<PracticePaperEntity> findStaleByInputStatus(
         @Param("status") interview.guide.common.model.AsyncTaskStatus status,
         @Param("threshold") LocalDateTime threshold,
         Pageable pageable);
+
+    @Query("SELECT r FROM PracticePaperEntity r WHERE r.inputUploadStatus = 'UPLOAD_PREPARING' "
+        + "AND r.inputTaskId IS NOT NULL AND r.inputUploadAttemptId IS NOT NULL "
+        + "AND r.inputUpdatedAt < :threshold ORDER BY r.inputUpdatedAt ASC")
+    List<PracticePaperEntity> findStaleOriginalUploads(@Param("threshold") LocalDateTime threshold,
+                                                        Pageable pageable);
 }

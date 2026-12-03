@@ -5,6 +5,7 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.common.transaction.TransactionalExecutor;
+import org.springframework.dao.DataIntegrityViolationException;
 import interview.guide.infrastructure.file.ContentTypeDetectionService;
 import interview.guide.infrastructure.file.FileHashService;
 import interview.guide.infrastructure.file.FileStorageService;
@@ -113,6 +114,7 @@ public class PaperRecognitionService {
   private final List<DocumentParser> documentParsers;
   private final PaperAssetService assetService;
   private final PaperInputObjectService inputObjects;
+  private final PaperOriginalUploadService originalUploads;
   private final PaperContentGuard paperContentGuard;
   private final PaperStructureService structureService;
   private final LlmProviderRegistry llmProviderRegistry;
@@ -146,6 +148,7 @@ public class PaperRecognitionService {
       List<DocumentParser> documentParsers,
       PaperAssetService assetService,
       PaperInputObjectService inputObjects,
+      PaperOriginalUploadService originalUploads,
       PaperContentGuard paperContentGuard,
       PaperStructureService structureService,
       LlmProviderRegistry llmProviderRegistry,
@@ -178,6 +181,7 @@ public class PaperRecognitionService {
     this.documentParsers = documentParsers;
     this.assetService = assetService;
     this.inputObjects = inputObjects;
+    this.originalUploads = originalUploads;
     this.paperContentGuard = paperContentGuard;
     this.structureService = structureService;
     this.llmProviderRegistry = llmProviderRegistry;
@@ -240,24 +244,18 @@ public class PaperRecognitionService {
     String fileHash = hashes.size() == 1
         ? hashes.get(0)
         : fileHashService.calculateHash(String.join(":", hashes).getBytes(StandardCharsets.UTF_8));
+    List<PaperOriginalUploadService.UploadPart> parts = prepared.stream()
+        .map(item -> new PaperOriginalUploadService.UploadPart(
+            item.filename(), item.contentType(), item.bytes()))
+        .toList();
 
     Optional<PracticePaperEntity> existing =
         resumeRepository.findByFileHashScoped(fileHash, ownerId);
     if (existing.isPresent()) {
-      PracticePaperEntity paper = existing.get();
-      PaperFlowLog.bindPaperId(paper.getId());
-      log.info("检测到重复试卷，直接返回现有记录: paperId={}", paper.getId());
-      ProcessingPath path = paper.getInputStatus() != AsyncTaskStatus.COMPLETED
-          ? ProcessingPath.INPUT_PENDING
-          : resolveProcessingPath(paper);
-      return new PaperUploadResult(paper.getId(), safePageCount(paper),
-          paper.getRecognitionStatus(), path, true,
-          "检测到相同文件，已返回现有试卷");
+      return resumeOriginalUpload(existing.get(), ownerId, parts);
     }
 
-    String inputTaskId = java.util.UUID.randomUUID().toString();
-    PracticePaperEntity paper = transactionalExecutor.call(() -> {
-      PracticePaperEntity entity = new PracticePaperEntity();
+    PracticePaperEntity entity = new PracticePaperEntity();
       entity.setFileHash(fileHash);
       entity.setOwnerId(ownerId);
       entity.setOriginalFilename(validFiles.size() == 1
@@ -275,53 +273,59 @@ public class PaperRecognitionService {
       entity.setInputStatus(AsyncTaskStatus.PENDING);
       entity.setInputBillingDate(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")));
       entity.setInputUpdatedAt(LocalDateTime.now());
-      return resumeRepository.save(entity);
-    });
-    PaperFlowLog.bindPaperId(paper.getId());
-
-    List<String> originalKeys = new ArrayList<>();
+    PaperOriginalUploadService.UploadBatch batch;
     try {
-      List<PaperInputFileEntity> inputFiles = new ArrayList<>();
-      int seq = 0;
-      for (PreparedUpload item : prepared) {
-        String storageKey = storageService.uploadBytes(
-            item.bytes(), item.filename(), item.contentType(), "paper-input");
-        originalKeys.add(storageKey);
-        PaperInputFileEntity input = new PaperInputFileEntity();
-        input.setPaperId(paper.getId());
-        input.setSeq(++seq);
-        input.setStorageKey(storageKey);
-        input.setFilename(item.filename());
-        input.setContentType(item.contentType());
-        input.setSizeBytes(item.size());
-        inputFiles.add(input);
-      }
-      transactionalExecutor.run(() -> {
-        paperInputFileRepository.saveAll(inputFiles);
-        PracticePaperEntity saved = resumeRepository.findById(paper.getId()).orElseThrow();
-        saved.setInputTaskId(inputTaskId);
-        saved.setInputStatus(AsyncTaskStatus.PENDING);
-        saved.setInputUpdatedAt(LocalDateTime.now());
-        resumeRepository.save(saved);
-      });
-    } catch (RuntimeException e) {
-      log.warn("原文件登记未完成，保留对象供人工核对: paperId={}, keys={}",
-          paper.getId(), originalKeys);
-      resumeRepository.failInputIfPending(paper.getId(), "原文件登记失败，请重新上传", LocalDateTime.now());
-      PaperFlowLog.error("PAPER_INPUT_REGISTER_FAILED paperId={}", e, paper.getId());
-      throw e;
+      batch = originalUploads.register(entity, parts);
+    } catch (DataIntegrityViolationException conflict) {
+      PracticePaperEntity concurrent = resumeRepository.findByFileHashScoped(fileHash, ownerId)
+          .orElseThrow(() -> conflict);
+      return resumeOriginalUpload(concurrent, ownerId, parts);
     }
-
-    boolean sent = paperInputStreamProducer.sendInputTask(paper.getId(), inputTaskId);
+    originalUploads.upload(batch, parts);
+    PaperFlowLog.bindPaperId(batch.paperId());
+    boolean sent = paperInputStreamProducer.sendInputTask(batch.paperId(), batch.taskId());
     PaperFlowLog.event("PAPER_INPUT_ENQUEUED paperId={}, files={}, sent={}",
-        paper.getId(), originalKeys.size(), sent);
+        batch.paperId(), parts.size(), sent);
     if (!sent) {
-      return new PaperUploadResult(paper.getId(), 0, RecognitionStatus.NONE,
+      return new PaperUploadResult(batch.paperId(), 0, RecognitionStatus.NONE,
           ProcessingPath.INPUT_PENDING, false,
           "文件已接收，但解析任务入队失败，请稍后重试");
     }
-    return new PaperUploadResult(paper.getId(), 0, RecognitionStatus.NONE,
+    return new PaperUploadResult(batch.paperId(), 0, RecognitionStatus.NONE,
         ProcessingPath.INPUT_PENDING, false, "文件已接收，正在解析");
+  }
+
+  private PaperUploadResult resumeOriginalUpload(PracticePaperEntity paper, Long ownerId,
+                                                List<PaperOriginalUploadService.UploadPart> parts) {
+    PaperFlowLog.bindPaperId(paper.getId());
+    if ("UPLOAD_PREPARING".equals(paper.getInputUploadStatus())) {
+      PaperOriginalUploadService.UploadBatch batch;
+      try {
+        batch = originalUploads.takeOver(paper.getId(), ownerId, parts);
+      } catch (BusinessException error) {
+        PracticePaperEntity current = resumeRepository.findById(paper.getId()).orElseThrow(() -> error);
+        if (!"UPLOADED".equals(current.getInputUploadStatus())) {
+          throw error;
+        }
+        originalUploads.verifyReady(current.getId(), current.getInputTaskId(), parts);
+        ProcessingPath path = current.getInputStatus() != AsyncTaskStatus.COMPLETED
+            ? ProcessingPath.INPUT_PENDING : resolveProcessingPath(current);
+        return new PaperUploadResult(current.getId(), safePageCount(current),
+            current.getRecognitionStatus(), path, true, "检测到相同文件，已返回现有试卷");
+      }
+      originalUploads.upload(batch, parts);
+      boolean sent = paperInputStreamProducer.sendInputTask(batch.paperId(), batch.taskId());
+      return new PaperUploadResult(batch.paperId(), 0, RecognitionStatus.NONE,
+          ProcessingPath.INPUT_PENDING, true,
+          sent ? "原文件已接收，正在解析" : "文件已接收，但解析任务入队失败，请稍后重试");
+    }
+    if ("UPLOADED".equals(paper.getInputUploadStatus())) {
+      originalUploads.verifyReady(paper.getId(), paper.getInputTaskId(), parts);
+    }
+    ProcessingPath path = paper.getInputStatus() != AsyncTaskStatus.COMPLETED
+        ? ProcessingPath.INPUT_PENDING : resolveProcessingPath(paper);
+    return new PaperUploadResult(paper.getId(), safePageCount(paper),
+        paper.getRecognitionStatus(), path, true, "检测到相同文件，已返回现有试卷");
   }
 
   /**
@@ -341,6 +345,9 @@ public class PaperRecognitionService {
     }
     if (paper.getInputTaskId() == null || paper.getInputBillingDate() == null) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "历史上传任务需要人工核对后重试");
+    }
+    if (!"UPLOADED".equals(paper.getInputUploadStatus())) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "原始文件未就绪，请重新上传");
     }
     resumeRepository.resetInputRecoveryCount(paperId);
     boolean reset = transactionalExecutor.call(() ->

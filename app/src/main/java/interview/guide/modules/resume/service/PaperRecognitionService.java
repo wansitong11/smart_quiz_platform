@@ -248,6 +248,7 @@ public class PaperRecognitionService {
           "检测到相同文件，已返回现有试卷");
     }
 
+    String inputTaskId = java.util.UUID.randomUUID().toString();
     PracticePaperEntity paper = transactionalExecutor.call(() -> {
       PracticePaperEntity entity = new PracticePaperEntity();
       entity.setFileHash(fileHash);
@@ -265,6 +266,7 @@ public class PaperRecognitionService {
       entity.setAnalysisStatus(AsyncTaskStatus.PENDING);
       entity.setAnalysisUpdatedAt(LocalDateTime.now());
       entity.setInputStatus(AsyncTaskStatus.PENDING);
+      entity.setInputBillingDate(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Shanghai")));
       entity.setInputUpdatedAt(LocalDateTime.now());
       return resumeRepository.save(entity);
     });
@@ -287,15 +289,23 @@ public class PaperRecognitionService {
         input.setSizeBytes(item.size());
         inputFiles.add(input);
       }
-      transactionalExecutor.run(() -> paperInputFileRepository.saveAll(inputFiles));
+      transactionalExecutor.run(() -> {
+        paperInputFileRepository.saveAll(inputFiles);
+        PracticePaperEntity saved = resumeRepository.findById(paper.getId()).orElseThrow();
+        saved.setInputTaskId(inputTaskId);
+        saved.setInputStatus(AsyncTaskStatus.PENDING);
+        saved.setInputUpdatedAt(LocalDateTime.now());
+        resumeRepository.save(saved);
+      });
     } catch (RuntimeException e) {
-      cleanupOriginalFiles(originalKeys);
-      abandonUnusableInputRegistration(paper.getId());
+      log.warn("原文件登记未完成，保留对象供人工核对: paperId={}, keys={}",
+          paper.getId(), originalKeys);
+      resumeRepository.failInputIfPending(paper.getId(), "原文件登记失败，请重新上传", LocalDateTime.now());
       PaperFlowLog.error("PAPER_INPUT_REGISTER_FAILED paperId={}", e, paper.getId());
       throw e;
     }
 
-    boolean sent = paperInputStreamProducer.sendInputTask(paper.getId());
+    boolean sent = paperInputStreamProducer.sendInputTask(paper.getId(), inputTaskId);
     PaperFlowLog.event("PAPER_INPUT_ENQUEUED paperId={}, files={}, sent={}",
         paper.getId(), originalKeys.size(), sent);
     if (!sent) {
@@ -322,13 +332,16 @@ public class PaperRecognitionService {
     if (paperInputFileRepository.findByPaperIdOrderBySeqAsc(paperId).isEmpty()) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "原始文件缺失，请重新上传");
     }
+    if (paper.getInputTaskId() == null || paper.getInputBillingDate() == null) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "历史上传任务需要人工核对后重试");
+    }
     resumeRepository.resetInputRecoveryCount(paperId);
     boolean reset = transactionalExecutor.call(() ->
         resumeRepository.retryInputFromFailed(paperId, LocalDateTime.now()) == 1);
     if (!reset) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "当前状态不允许重新解析");
     }
-    if (!paperInputStreamProducer.sendInputTask(paperId)) {
+    if (!paperInputStreamProducer.sendInputTask(paperId, paper.getInputTaskId())) {
       throw new BusinessException(ErrorCode.INTERNAL_ERROR, "解析任务投递失败，请稍后重试");
     }
     PaperFlowLog.event("PAPER_INPUT_RETRY_ENQUEUED paperId={}", paperId);
@@ -412,9 +425,12 @@ public class PaperRecognitionService {
         "文本已直接进入切题");
   }
 
-  void createPages(PracticePaperEntity paper, List<ParsedDocument> documents,
-                   List<String> uploadedKeys) {
+  record PreparedInputPages(List<PaperPageEntity> pages, List<PaperAssetEntity> assets) {}
+
+  PreparedInputPages prepareInputPages(PracticePaperEntity paper, List<ParsedDocument> documents,
+                                      String taskId, String attemptId) {
     List<PaperPageEntity> pages = new ArrayList<>();
+    List<PaperAssetEntity> assets = new ArrayList<>();
     int pageOffset = 0;
     for (ParsedDocument document : documents) {
       for (ParsedPage parsed : document.pages()) {
@@ -422,8 +438,8 @@ public class PaperRecognitionService {
         String imageKey = null;
         if (parsed.pageImage() != null && parsed.pageImage().length > 0) {
           long uploadStart = System.nanoTime();
-          imageKey = storageService.uploadPageImage(paper.getId(), pageNo, parsed.pageImage());
-          uploadedKeys.add(imageKey);
+          imageKey = storageService.uploadPageImage(
+              paper.getId(), pageNo, taskId, attemptId, parsed.pageImage());
           PaperFlowLog.event("PAGE_IMAGE_STORED paperId={}, pageNo={}, bytes={}, key={}, "
                   + "durationMs={}",
               paper.getId(), pageNo, parsed.pageImage().length, imageKey,
@@ -439,9 +455,10 @@ public class PaperRecognitionService {
         Map<String, String> assetKeyMapping = Map.of();
         if (!parsed.assets().isEmpty()) {
           PaperAssetService.PageAssetWriteResult writeResult =
-              assetService.replacePageGeneration(
-                  paper.getId(), pageNo, parsed.assets(), null, PaperAssetKey.INITIAL_ATTEMPT);
+              assetService.prepareInputGeneration(
+                  paper.getId(), pageNo, parsed.assets(), taskId, attemptId);
           assetKeyMapping = writeResult.originalKeyToVersionedKey();
+          assets.addAll(writeResult.entities());
         }
         if (parsed.source() == PageSource.TEXT) {
           page.setTextContent(String.join("\n", parsed.lines()));
@@ -459,8 +476,7 @@ public class PaperRecognitionService {
             parsed.assets().size(), imageKey);
       }
     }
-    transactionalExecutor.run(() -> pageRepository.saveAll(pages));
-    PaperFlowLog.event("PAGE_ENTITIES_SAVED paperId={}, pages={}", paper.getId(), pages.size());
+    return new PreparedInputPages(List.copyOf(pages), List.copyOf(assets));
   }
 
   private String writeGeometry(PageRecognitionGeometrySnapshot geometry) {

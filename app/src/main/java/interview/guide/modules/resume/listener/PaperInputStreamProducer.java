@@ -20,7 +20,7 @@ public class PaperInputStreamProducer
 
     private final ResumeRepository resumeRepository;
 
-    record InputTaskPayload(Long paperId) {
+    record InputTaskPayload(Long paperId, String taskId) {
     }
 
     public PaperInputStreamProducer(RedisService redisService, ResumeRepository resumeRepository) {
@@ -28,8 +28,12 @@ public class PaperInputStreamProducer
         this.resumeRepository = resumeRepository;
     }
 
-    public boolean sendInputTask(Long paperId) {
-        return sendTask(new InputTaskPayload(paperId));
+    public boolean sendInputTask(Long paperId, String taskId) {
+        if (taskId == null || taskId.isBlank()) {
+            log.warn("试卷输入任务缺少任务标识: paperId={}", paperId);
+            return false;
+        }
+        return sendTask(new InputTaskPayload(paperId, taskId));
     }
 
     @Override
@@ -46,6 +50,7 @@ public class PaperInputStreamProducer
     protected Map<String, String> buildMessage(InputTaskPayload payload) {
         return Map.of(
             AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString(),
+            AsyncTaskStreamConstants.FIELD_TASK_ID, payload.taskId(),
             AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0"
         );
     }
@@ -57,7 +62,7 @@ public class PaperInputStreamProducer
 
     @Override
     protected void onSendFailed(InputTaskPayload payload, String error) {
-        resumeRepository.failInputIfPending(
-            payload.paperId(), truncateError(error), LocalDateTime.now());
+        resumeRepository.failInputTaskIfPending(
+            payload.paperId(), payload.taskId(), truncateError(error), LocalDateTime.now());
     }
 }

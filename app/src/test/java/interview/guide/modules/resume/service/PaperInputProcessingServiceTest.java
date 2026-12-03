@@ -7,6 +7,7 @@ import interview.guide.modules.resume.document.DocumentParser;
 import interview.guide.modules.resume.document.ParsedDocument;
 import interview.guide.modules.resume.document.ParsedPage;
 import interview.guide.modules.resume.listener.PaperRecognitionStreamProducer;
+import interview.guide.modules.resume.listener.PaperInputRouteDispatcher;
 import interview.guide.modules.resume.model.PageSource;
 import interview.guide.modules.resume.model.PaperInputFileEntity;
 import interview.guide.modules.resume.model.PaperUploadResult;
@@ -57,6 +58,12 @@ class PaperInputProcessingServiceTest {
   private TransactionalExecutor transactionalExecutor;
   @Mock
   private PaperUploadProperties uploadProperties;
+  @Mock
+  private PaperInputQuotaService quotaService;
+  @Mock
+  private PaperInputPublishService publishService;
+  @Mock
+  private PaperInputRouteDispatcher routeDispatcher;
 
   @Test
   @DisplayName("纯文字原始文件解析完成后直接投递切题，并持续刷新领取权")
@@ -86,14 +93,11 @@ class PaperInputProcessingServiceTest {
     when(uploadProperties.getMaxVisionPages()).thenReturn(10);
     when(uploadProperties.getMaxTextChars()).thenReturn(30000);
     when(recognitionService.resolveSourceType(List.of(parsed))).thenReturn("TXT");
-    when(recognitionService.enqueueDirectExtraction(paper, 1)).thenReturn(
-        new PaperUploadResult(PAPER_ID, 1, RecognitionStatus.NONE,
-            ProcessingPath.DIRECT_EXTRACTION, false, "ok"));
-    lenient().doAnswer(invocation -> {
-      Runnable action = invocation.getArgument(0);
-      action.run();
-      return null;
-    }).when(transactionalExecutor).run(any());
+    PaperRecognitionService.PreparedInputPages prepared =
+        new PaperRecognitionService.PreparedInputPages(List.of(), List.of());
+    when(recognitionService.prepareInputPages(eq(paper), eq(List.of(parsed)), any(), eq(ATTEMPT_ID)))
+        .thenReturn(prepared);
+    paper.setInputTaskId("input-task");
 
     PaperInputProcessingService service = new PaperInputProcessingService(
         resumeRepository,
@@ -104,14 +108,16 @@ class PaperInputProcessingServiceTest {
         contentTypeDetectionService,
         List.of(documentParser),
         transactionalExecutor,
-        uploadProperties
+        uploadProperties,
+        quotaService,
+        publishService,
+        routeDispatcher
     );
 
     service.process(PAPER_ID, ATTEMPT_ID);
 
-    verify(recognitionService).cleanupInputArtifacts(PAPER_ID, List.of());
-    verify(recognitionService).createPages(eq(paper), eq(List.of(parsed)), any());
-    verify(recognitionService).enqueueDirectExtraction(paper, 1);
+    verify(publishService).publish(PAPER_ID, "input-task", ATTEMPT_ID, "TXT", false, prepared);
+    verify(routeDispatcher).dispatchPending();
     verify(resumeRepository, org.mockito.Mockito.atLeast(3))
         .heartbeatInputProcessing(eq(PAPER_ID), eq(ATTEMPT_ID), any());
   }

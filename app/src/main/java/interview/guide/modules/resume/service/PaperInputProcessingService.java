@@ -9,6 +9,7 @@ import interview.guide.modules.resume.document.DocumentParser;
 import interview.guide.modules.resume.document.ParsedDocument;
 import interview.guide.modules.resume.document.ParsedPage;
 import interview.guide.modules.resume.listener.PaperRecognitionStreamProducer;
+import interview.guide.modules.resume.listener.PaperInputRouteDispatcher;
 import interview.guide.modules.resume.log.PaperFlowLog;
 import interview.guide.modules.resume.model.PageSource;
 import interview.guide.modules.resume.model.PaperInputFileEntity;
@@ -42,6 +43,9 @@ public class PaperInputProcessingService {
     private final List<DocumentParser> documentParsers;
     private final TransactionalExecutor transactionalExecutor;
     private final PaperUploadProperties uploadProperties;
+    private final PaperInputQuotaService quotaService;
+    private final PaperInputPublishService publishService;
+    private final PaperInputRouteDispatcher routeDispatcher;
 
     public void process(Long paperId, String attemptId) {
         heartbeat(paperId, attemptId);
@@ -52,10 +56,6 @@ public class PaperInputProcessingService {
         if (inputs.isEmpty()) {
             throw new BusinessException(ErrorCode.PAPER_PARSE_FAILED, "没有可解析的原始文件");
         }
-        // 恢复任务可能继承上次崩溃留下的半成品，先清空再从原始文件重建。
-        recognitionService.cleanupInputArtifacts(paperId, List.of());
-
-        List<String> uploadedKeys = new ArrayList<>();
         try {
             List<ParsedDocument> documents = parseAll(inputs, paperId, attemptId);
             heartbeat(paperId, attemptId);
@@ -71,39 +71,19 @@ public class PaperInputProcessingService {
                 .sum();
             validateLimits(visionPages, textChars);
 
-            recognitionService.createPages(paper, documents, uploadedKeys);
-            heartbeat(paperId, attemptId);
             String sourceType = recognitionService.resolveSourceType(documents);
-
             if (visionPages > 0) {
-                recognitionService.chargePageQuota(paper.getOwnerId(), visionPages);
-                transactionalExecutor.run(
-                    () -> updatePaperAfterParse(paperId, sourceType, totalPages));
-                transactionalExecutor.run(() -> markRecognitionPending(paperId));
-                if (!recognitionProducer.sendRecognitionTask(paperId)) {
-                    throw new BusinessException(
-                        ErrorCode.INTERNAL_ERROR, "识别任务投递失败，请稍后重试");
-                }
-                PaperFlowLog.event("PAPER_INPUT_ROUTED_VISION paperId={}, pages={}, visionPages={}",
-                    paperId, totalPages, visionPages);
-            } else {
-                transactionalExecutor.run(
-                    () -> updatePaperAfterParse(paperId, sourceType, totalPages));
-                PaperUploadResult result =
-                    recognitionService.enqueueDirectExtraction(paper, totalPages);
-                if (result.recognitionStatus() == RecognitionStatus.FAILED) {
-                    throw new BusinessException(
-                        ErrorCode.PAPER_EXTRACTION_FAILED, result.message());
-                }
-                PaperFlowLog.event("PAPER_INPUT_ROUTED_DIRECT paperId={}, pages={}",
-                    paperId, totalPages);
+                quotaService.charge(paperId, paper.getInputTaskId(), attemptId, visionPages);
             }
+            var prepared = recognitionService.prepareInputPages(
+                paper, documents, paper.getInputTaskId(), attemptId);
+            heartbeat(paperId, attemptId);
+            publishService.publish(paperId, paper.getInputTaskId(), attemptId, sourceType,
+                visionPages > 0, prepared);
+            routeDispatcher.dispatchPending();
             PaperFlowLog.event("PAPER_INPUT_PROCESS_END paperId={}, attemptId={}, status=SUCCESS",
                 paperId, attemptId);
         } catch (RuntimeException e) {
-            if (ownsLease(paperId, attemptId)) {
-                recognitionService.cleanupInputArtifacts(paperId, uploadedKeys);
-            }
             PaperFlowLog.error("PAPER_INPUT_PROCESS_END paperId={}, attemptId={}, status=FAILED",
                 e, paperId, attemptId);
             throw e;

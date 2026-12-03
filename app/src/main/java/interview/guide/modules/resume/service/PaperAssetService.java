@@ -31,6 +31,40 @@ public class PaperAssetService {
   private final PaperAssetRepository assetRepository;
   private final FileStorageService storageService;
 
+  public PageAssetWriteResult prepareInputGeneration(
+      Long paperId, int pageNo, List<DocAsset> assets, String taskId, String attemptId) {
+    List<PaperAssetEntity> prepared = new ArrayList<>();
+    Map<String, String> keyMapping = new LinkedHashMap<>();
+    for (DocAsset asset : assets) {
+      String versionedKey = PaperAssetKey.versioned(asset.key(), attemptId);
+      String storageKey = null;
+      if (asset.bytes() != null && asset.bytes().length > 0) {
+        storageKey = storageService.uploadBytes(asset.bytes(), paperId + "-" + versionedKey + ".jpg",
+            "image/jpeg", "papers/" + paperId + "/input/" + taskId + "/" + attemptId + "/assets");
+      }
+      PaperAssetEntity entity = new PaperAssetEntity();
+      entity.setPaperId(paperId);
+      entity.setPageNo(pageNo);
+      entity.setAssetKey(versionedKey);
+      entity.setSourceAttemptId(attemptId);
+      entity.setKind(asset.kind().name());
+      entity.setRole(asset.role() == null ? null : asset.role().name());
+      entity.setStorageKey(storageKey);
+      entity.setAnchorText(asset.anchorText());
+      entity.setLayout(asset.layout());
+      entity.setOptionCount(asset.optionCount());
+      entity.setWidth(asset.width());
+      entity.setHeight(asset.height());
+      if (asset.rect() != null) {
+        entity.setRectJson(String.format("[%s,%s,%s,%s]",
+            asset.rect()[0], asset.rect()[1], asset.rect()[2], asset.rect()[3]));
+      }
+      prepared.add(entity);
+      keyMapping.put(asset.key(), versionedKey);
+    }
+    return new PageAssetWriteResult(Map.copyOf(keyMapping), List.copyOf(prepared));
+  }
+
   public PageAssetWriteResult replacePageGeneration(
       Long paperId,
       int pageNo,

@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.LinkedHashMap;
 
 /**
  * 试卷图片识别任务生产者：把「逐页识别」投递到 Redis Stream。
@@ -21,7 +22,7 @@ public class PaperRecognitionStreamProducer
 
   private final ResumeRepository resumeRepository;
 
-  record RecognitionTaskPayload(Long paperId) {
+  record RecognitionTaskPayload(Long paperId, String inputTaskId, boolean route) {
   }
 
   public PaperRecognitionStreamProducer(RedisService redisService, ResumeRepository resumeRepository) {
@@ -31,9 +32,15 @@ public class PaperRecognitionStreamProducer
 
   public boolean sendRecognitionTask(Long paperId) {
     PaperFlowLog.event("PAPER_RECOGNITION_PRODUCER_REQUEST paperId={}", paperId);
-    boolean sent = sendTask(new RecognitionTaskPayload(paperId));
+    String inputTaskId = resumeRepository.findById(paperId)
+        .map(paper -> paper.getInputTaskId()).orElse(null);
+    boolean sent = sendTask(new RecognitionTaskPayload(paperId, inputTaskId, false));
     PaperFlowLog.event("PAPER_RECOGNITION_PRODUCER_RESULT paperId={}, sent={}", paperId, sent);
     return sent;
+  }
+
+  public boolean sendInputRoute(Long paperId, String inputTaskId) {
+    return sendTask(new RecognitionTaskPayload(paperId, inputTaskId, true));
   }
 
   @Override
@@ -48,10 +55,13 @@ public class PaperRecognitionStreamProducer
 
   @Override
   protected Map<String, String> buildMessage(RecognitionTaskPayload payload) {
-    return Map.of(
-        AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString(),
-        AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0"
-    );
+    Map<String, String> message = new LinkedHashMap<>();
+    message.put(AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString());
+    message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0");
+    if (payload.inputTaskId() != null) {
+      message.put(AsyncTaskStreamConstants.FIELD_TASK_ID, payload.inputTaskId());
+    }
+    return message;
   }
 
   @Override
@@ -61,7 +71,15 @@ public class PaperRecognitionStreamProducer
 
   @Override
   protected void onSendFailed(RecognitionTaskPayload payload, String error) {
-    resumeRepository.failRecognitionIfPending(payload.paperId(), truncateError(error), LocalDateTime.now());
+    if (payload.route()) {
+      return;
+    }
+    if (payload.inputTaskId() == null) {
+      resumeRepository.failRecognitionIfPending(payload.paperId(), truncateError(error), LocalDateTime.now());
+    } else {
+      resumeRepository.failRecognitionInputIfPending(
+          payload.paperId(), payload.inputTaskId(), truncateError(error), LocalDateTime.now());
+    }
   }
 
   @Override

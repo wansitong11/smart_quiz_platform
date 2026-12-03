@@ -27,7 +27,7 @@ public class PaperExtractionStreamProducer
     private final ResumeRepository resumeRepository;
     private final TransactionalExecutor transactionalExecutor;
 
-    record PaperTaskPayload(Long paperId, String taskId) {}
+    record PaperTaskPayload(Long paperId, String taskId, boolean route) {}
 
     public PaperExtractionStreamProducer(
         RedisService redisService,
@@ -50,9 +50,13 @@ public class PaperExtractionStreamProducer
             log.warn("切题任务缺少任务标识，拒绝投递: paperId={}", paperId);
             return false;
         }
-        boolean sent = sendTask(new PaperTaskPayload(paperId, taskId));
+        boolean sent = sendTask(new PaperTaskPayload(paperId, taskId, false));
         PaperFlowLog.event("PAPER_EXTRACT_PRODUCER_RESULT paperId={}, sent={}", paperId, sent);
         return sent;
+    }
+
+    public boolean sendInputRoute(Long paperId, String taskId) {
+        return sendTask(new PaperTaskPayload(paperId, taskId, true));
     }
 
     @Override
@@ -96,6 +100,9 @@ public class PaperExtractionStreamProducer
 
     @Override
     protected void onSendFailed(PaperTaskPayload payload, String error) {
+        if (payload.route()) {
+            return;
+        }
         // 条件更新：不覆盖已被其他路径改写的终态（如 COMPLETED）
         resumeRepository.failAnalyzeTaskIfPending(
             payload.paperId(), payload.taskId(), truncateError(error), java.time.LocalDateTime.now());

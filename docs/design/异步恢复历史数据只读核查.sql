@@ -1,6 +1,7 @@
 -- 审查用 PostgreSQL 只读核查，不由迁移或应用自动执行。
 -- 所有结果只是候选，不能据此自动删除、合并或修改记录。
 -- analysis_task_id 查询要求 V20261203 已部署；部署前需先去掉该列及相应查询。
+-- input_task_id 查询要求 V20261206 已部署；部署前需先去掉相应查询。
 BEGIN TRANSACTION READ ONLY;
 
 -- 历史试卷练习：相同试卷和内容版本也可能是正常的多次练习。
@@ -17,6 +18,10 @@ ORDER BY s.resume_id, s.paper_content_revision, s.created_at, s.id;
 SELECT id, analysis_status, recognition_status, analysis_updated_at
 FROM practice_papers
 WHERE analysis_task_id IS NULL AND analysis_status IN ('PENDING', 'PROCESSING');
+
+SELECT id, input_status, input_updated_at
+FROM practice_papers
+WHERE input_task_id IS NULL AND input_status IN ('PENDING', 'PROCESSING', 'FAILED');
 
 -- 检查实际数据库是否存在重复答案和缺失会话的摘要。
 SELECT session_id, question_index, COUNT(*) AS duplicate_count

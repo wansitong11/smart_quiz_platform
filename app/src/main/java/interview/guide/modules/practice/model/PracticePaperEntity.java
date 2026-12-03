@@ -137,6 +137,12 @@ public class PracticePaperEntity {
     @Column(name = "input_attempt_id", length = 36)
     private String inputAttemptId;
 
+    @Column(name = "input_task_id", length = 36)
+    private String inputTaskId;
+
+    @Column(name = "input_billing_date")
+    private java.time.LocalDate inputBillingDate;
+
     @Column(name = "input_updated_at")
     private java.time.LocalDateTime inputUpdatedAt;
 
@@ -280,6 +286,22 @@ public class PracticePaperEntity {
 
     public String getAnalysisTaskId() {
         return analysisTaskId;
+    }
+
+    public String getInputTaskId() {
+        return inputTaskId;
+    }
+
+    public void setInputTaskId(String inputTaskId) {
+        this.inputTaskId = inputTaskId;
+    }
+
+    public java.time.LocalDate getInputBillingDate() {
+        return inputBillingDate;
+    }
+
+    public void setInputBillingDate(java.time.LocalDate inputBillingDate) {
+        this.inputBillingDate = inputBillingDate;
     }
 
     public void setAnalysisTaskId(String analysisTaskId) {

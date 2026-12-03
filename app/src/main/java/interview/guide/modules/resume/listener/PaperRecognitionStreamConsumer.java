@@ -44,6 +44,7 @@ public class PaperRecognitionStreamConsumer
   static final class PaperRecognitionPayload {
 
     private final Long paperId;
+    private String inputTaskId;
     private String attemptId;
 
     PaperRecognitionPayload(Long paperId) {
@@ -104,6 +105,7 @@ public class PaperRecognitionStreamConsumer
     }
     try {
       PaperRecognitionPayload payload = new PaperRecognitionPayload(Long.parseLong(paperId));
+      payload.inputTaskId = data.get(AsyncTaskStreamConstants.FIELD_TASK_ID);
       PaperFlowLog.event("PAPER_RECOGNITION_MESSAGE_PARSED messageId={}, paperId={}, fields={}",
           messageId, payload.paperId(), data);
       return payload;
@@ -134,8 +136,10 @@ public class PaperRecognitionStreamConsumer
   @Override
   protected boolean tryMarkProcessing(PaperRecognitionPayload payload) {
     String attemptId = UUID.randomUUID().toString();
-    boolean claimed = resumeRepository.tryMarkRecognitionProcessing(
-        payload.paperId(), attemptId, LocalDateTime.now()) == 1;
+    boolean claimed = payload.inputTaskId == null
+        ? resumeRepository.tryMarkRecognitionProcessing(payload.paperId(), attemptId, LocalDateTime.now()) == 1
+        : resumeRepository.tryMarkRecognitionFromInput(
+            payload.paperId(), attemptId, payload.inputTaskId, LocalDateTime.now()) == 1;
     if (claimed) {
       payload.setAttemptId(attemptId);
     }
@@ -191,6 +195,9 @@ public class PaperRecognitionStreamConsumer
     try {
       Map<String, String> message = new LinkedHashMap<>();
       message.put(AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString());
+      if (payload.inputTaskId != null) {
+        message.put(AsyncTaskStreamConstants.FIELD_TASK_ID, payload.inputTaskId);
+      }
       message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(retryCount));
       message.putAll(aiContextMessageFields());
       redisService().streamAdd(
@@ -205,7 +212,12 @@ public class PaperRecognitionStreamConsumer
       PaperFlowLog.error("PAPER_RECOGNITION_RETRY_ENQUEUE_FAILED paperId={}, attemptId={}, "
               + "retryCount={}",
           e, payload.paperId(), payload.attemptId(), retryCount);
-      resumeRepository.failRecognitionIfPending(payload.paperId(), "重试入队失败", LocalDateTime.now());
+      if (payload.inputTaskId == null) {
+        resumeRepository.failRecognitionIfPending(payload.paperId(), "重试入队失败", LocalDateTime.now());
+      } else {
+        resumeRepository.failRecognitionInputIfPending(
+            payload.paperId(), payload.inputTaskId, "重试入队失败", LocalDateTime.now());
+      }
     }
   }
 

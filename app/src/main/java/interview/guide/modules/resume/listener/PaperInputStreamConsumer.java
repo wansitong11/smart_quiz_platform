@@ -41,16 +41,22 @@ public class PaperInputStreamConsumer
     static final class PaperInputPayload {
 
         private final Long paperId;
+        private final String taskId;
         private final int retryCount;
         private String attemptId;
 
-        PaperInputPayload(Long paperId, int retryCount) {
+        PaperInputPayload(Long paperId, String taskId, int retryCount) {
             this.paperId = paperId;
+            this.taskId = taskId;
             this.retryCount = retryCount;
         }
 
         Long paperId() {
             return paperId;
+        }
+
+        String taskId() {
+            return taskId;
         }
 
         int retryCount() {
@@ -99,11 +105,12 @@ public class PaperInputStreamConsumer
     @Override
     protected PaperInputPayload parsePayload(StreamMessageId messageId, Map<String, String> data) {
         String paperId = data.get(AsyncTaskStreamConstants.FIELD_PAPER_ID);
-        if (paperId == null || paperId.isBlank()) {
+        String taskId = data.get(AsyncTaskStreamConstants.FIELD_TASK_ID);
+        if (paperId == null || paperId.isBlank() || taskId == null || taskId.isBlank()) {
             log.warn("试卷输入处理消息格式错误，跳过: messageId={}", messageId);
             return null;
         }
-        return new PaperInputPayload(Long.parseLong(paperId), parseRetryCount(data));
+        return new PaperInputPayload(Long.parseLong(paperId), taskId, parseRetryCount(data));
     }
 
     @Override
@@ -127,7 +134,7 @@ public class PaperInputStreamConsumer
     protected boolean tryMarkProcessing(PaperInputPayload payload) {
         String attemptId = UUID.randomUUID().toString();
         boolean claimed = resumeRepository.tryMarkInputProcessing(
-            payload.paperId(), attemptId, LocalDateTime.now()) == 1;
+            payload.paperId(), attemptId, payload.taskId(), LocalDateTime.now()) == 1;
         if (claimed) {
             payload.setAttemptId(attemptId);
         }
@@ -170,6 +177,7 @@ public class PaperInputStreamConsumer
         try {
             Map<String, String> message = new LinkedHashMap<>();
             message.put(AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString());
+            message.put(AsyncTaskStreamConstants.FIELD_TASK_ID, payload.taskId());
             message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(retryCount));
             message.putAll(aiContextMessageFields());
             redisService().streamAdd(
@@ -178,8 +186,8 @@ public class PaperInputStreamConsumer
                 AsyncTaskStreamConstants.STREAM_MAX_LEN
             );
         } catch (Exception e) {
-            resumeRepository.failInputIfPending(
-                payload.paperId(), "重试入队失败", LocalDateTime.now());
+            resumeRepository.failInputTaskIfPending(
+                payload.paperId(), payload.taskId(), "重试入队失败", LocalDateTime.now());
         }
     }
 }

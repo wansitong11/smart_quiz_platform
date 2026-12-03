@@ -9,4 +9,6 @@ public interface WrongQuestionAttemptEventRepository
     extends JpaRepository<WrongQuestionAttemptEventEntity, Long> {
 
   boolean existsBySessionIdAndQuestionIndex(String sessionId, Integer questionIndex);
+
+  boolean existsBySessionId(String sessionId);
 }

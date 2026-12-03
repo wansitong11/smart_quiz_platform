@@ -6,7 +6,7 @@ import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.interview.service.AnswerEvaluationService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
-import interview.guide.modules.quiz.service.WrongQuestionBookService;
+import interview.guide.modules.interview.service.InterviewEvaluationFinishService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -43,7 +43,7 @@ class EvaluateStreamConsumerStatusTest {
   @Mock
   private LlmProviderRegistry llmProviderRegistry;
   @Mock
-  private WrongQuestionBookService wrongQuestionBookService;
+  private InterviewEvaluationFinishService finishService;
 
   private EvaluateStreamConsumer consumer;
 
@@ -57,7 +57,7 @@ class EvaluateStreamConsumerStatusTest {
         persistenceService,
         objectMapper,
         llmProviderRegistry,
-        wrongQuestionBookService
+        finishService
     );
   }
 
@@ -85,8 +85,7 @@ class EvaluateStreamConsumerStatusTest {
     consumer.markFailed(payload, "失败");
     consumer.retryMessage(payload, 1);
 
-    verify(sessionRepository).completeEvaluateIfProcessing("session-1");
-    verify(sessionRepository).failEvaluateIfProcessing("session-1", "失败");
-    verify(sessionRepository).resetEvaluateToPending("session-1");
+    verify(sessionRepository).failEvaluateIfProcessing("session-1", payload.attemptId(), "失败");
+    verify(sessionRepository).resetEvaluateToPending("session-1", payload.attemptId());
   }
 }

@@ -295,15 +295,17 @@ public interface InterviewSessionRepository extends JpaRepository<PracticeSessio
     @Modifying
     @Query("UPDATE PracticeSessionEntity s SET s.evaluateStatus = 'COMPLETED', "
         + "s.evaluateError = null WHERE s.sessionId = :sessionId "
-        + "AND s.evaluateStatus = 'PROCESSING'")
-    int completeEvaluateIfProcessing(@Param("sessionId") String sessionId);
+        + "AND s.evaluateStatus = 'PROCESSING' AND s.evaluateAttemptId = :attemptId")
+    int completeEvaluateIfProcessing(@Param("sessionId") String sessionId,
+                                     @Param("attemptId") String attemptId);
 
     @Transactional
     @Modifying
     @Query("UPDATE PracticeSessionEntity s SET s.evaluateStatus = 'FAILED', "
         + "s.evaluateError = :error WHERE s.sessionId = :sessionId "
-        + "AND s.evaluateStatus = 'PROCESSING'")
+        + "AND s.evaluateStatus = 'PROCESSING' AND s.evaluateAttemptId = :attemptId")
     int failEvaluateIfProcessing(@Param("sessionId") String sessionId,
+                                 @Param("attemptId") String attemptId,
                                  @Param("error") String error);
 
     @Transactional
@@ -317,7 +319,8 @@ public interface InterviewSessionRepository extends JpaRepository<PracticeSessio
     @Transactional
     @Modifying
     @Query("UPDATE PracticeSessionEntity s SET s.evaluateStatus = 'PENDING', "
-        + "s.evaluateError = null WHERE s.sessionId = :sessionId "
-        + "AND s.evaluateStatus = 'PROCESSING'")
-    int resetEvaluateToPending(@Param("sessionId") String sessionId);
+        + "s.evaluateError = null, s.evaluateAttemptId = null WHERE s.sessionId = :sessionId "
+        + "AND s.evaluateStatus = 'PROCESSING' AND s.evaluateAttemptId = :attemptId")
+    int resetEvaluateToPending(@Param("sessionId") String sessionId,
+                               @Param("attemptId") String attemptId);
 }

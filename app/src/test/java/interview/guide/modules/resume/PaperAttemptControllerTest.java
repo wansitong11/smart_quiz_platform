@@ -4,6 +4,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.assertj.core.api.Assertions.assertThat;
 
 import interview.guide.common.ai.AiCallContextHolder;
 import interview.guide.common.ai.AiCallContextHolder.AiCallContext;
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.web.bind.annotation.PostMapping;
+import interview.guide.common.ai.AiCost;
 
 @ExtendWith(MockitoExtension.class)
 class PaperAttemptControllerTest {
@@ -28,6 +31,16 @@ class PaperAttemptControllerTest {
   @AfterEach
   void clearContext() {
     AiCallContextHolder.clear();
+  }
+
+  @Test
+  @DisplayName("再练一遍入口保持原路径和计费标注")
+  void preservesRouteAndCostAnnotation() throws NoSuchMethodException {
+    var method = PaperAttemptController.class.getMethod("startAttempt", String.class);
+    assertThat(method.getAnnotation(PostMapping.class).value())
+        .containsExactly("/api/interview/sessions/{sessionId}/attempts");
+    assertThat(method.getAnnotation(AiCost.class).feature()).isEqualTo(AiFeature.PAPER_EXTRACTION);
+    assertThat(method.getAnnotation(AiCost.class).operation()).isEqualTo("startAttemptFromSession");
   }
 
   @Test

@@ -1,5 +1,7 @@
 package interview.guide.modules.practice.service;
 
+import interview.guide.modules.practice.port.PracticeSessionPort;
+
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 
 import interview.guide.common.ai.AiCallContextHolder;
@@ -51,7 +53,7 @@ import java.util.concurrent.TimeUnit;
 @Slf4j
 @Service
 @RequiredArgsConstructor
-public class InterviewSessionService {
+public class InterviewSessionService implements PracticeSessionPort {
 
     private static final String CREATE_LOCK_PREFIX = "interview:create:";
     private static final String CREATE_RESULT_PREFIX = "interview:create:result:";

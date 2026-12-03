@@ -303,7 +303,12 @@ class KnowledgeBaseQueryServiceTest {
     assertThat(execution.outcome()).isEqualTo("ANSWERED");
     assertThat(execution.answer()).isEqualTo("流式回答");
     assertThat(execution.retrievedDocs()).hasSize(1);
+    assertThat(execution.originalQuestion()).isEqualTo("什么是 Java 内存模型");
     assertThat(execution.rewrittenQuestion()).isEqualTo("什么是 Java 内存模型");
+    assertThat(execution.attemptedQueries()).containsExactly("什么是 Java 内存模型");
+    assertThat(execution.contextText()).isEqualTo("相关片段内容");
+    assertThat(execution.directDocumentIds()).containsExactly("doc");
+    assertThat(execution.neighborDocumentIds()).isEmpty();
     assertThat(execution.rewriteDurationMs()).isGreaterThanOrEqualTo(0);
     assertThat(execution.retrievalDurationMs()).isGreaterThanOrEqualTo(0);
     assertThat(execution.generationDurationMs()).isGreaterThanOrEqualTo(0);

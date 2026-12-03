@@ -18,6 +18,7 @@ import interview.guide.common.ai.StructuredOutputInvoker;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.modules.knowledgebase.metrics.RagMetrics;
+import interview.guide.modules.knowledgebase.model.RagStreamEvent;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
 import interview.guide.modules.knowledgebase.repository.VectorRepository;
 import interview.guide.modules.knowledgebase.service.RagEvidenceReviewService.ReviewDecision;
@@ -159,6 +160,37 @@ class KnowledgeBaseQueryServiceEvidenceTest {
     events.subscribeOn(reactor.core.scheduler.Schedulers.boundedElastic()).collectList().block();
     verify(invoker).invokeOnceWithoutSchemaValidation(eq(reviewClient), anyString(), anyString(), any(),
         any(), anyString(), anyString(), any(), any());
+  }
+
+  @Test
+  @DisplayName("工具开关两种路径均先发检索事件，最后发送引用出处")
+  void eventOrderWithAndWithoutTools() {
+    String first = "学习 ChatClient。".repeat(15) + "〔";
+    when(stream.content()).thenReturn(Flux.just(first, "E1", "〕"));
+    when(registry.getAgentChatClient(null)).thenReturn(answerClient);
+    for (boolean enabled : List.of(false, true)) {
+      ReflectionTestUtils.setField(service, "toolsEnabled", enabled);
+      var events = service.answerQuestionEventStreamWithTools(scope, 14L, "Spring AI", List.of(), null)
+          .collectList().block();
+      assertThat(events).extracting(RagStreamEvent::name)
+          .containsExactly("tool", "answer", "answer", "answer", "sources");
+      assertThat(events.getFirst().data()).isEqualTo(new RagStreamEvent.ToolEvent("search_knowledge_base", "start"));
+      assertThat(events.getLast().data()).isEqualTo(List.of(new RagStreamEvent.Source(23L, "Spring AI", 1)));
+      assertThat(events.stream().map(RagStreamEvent::persistenceText).reduce("", String::concat))
+          .isEqualTo(first + "E1〕\n\n**出处**\n- 《Spring AI》\n");
+    }
+  }
+
+  @Test
+  @DisplayName("复核失败事件流先发检索事件，再发错误且不发送出处")
+  void eventOrderOnReviewFailure() {
+    when(invoker.invokeOnceWithoutSchemaValidation(eq(reviewClient), anyString(), anyString(), any(),
+        any(), anyString(), anyString(), any(), any())).thenThrow(RagEvidenceSession.failure("timeout"));
+    var events = service.answerQuestionEventStreamWithTools(scope, 14L, "Spring AI", List.of(), null)
+        .collectList().block();
+    assertThat(events).extracting(RagStreamEvent::name).containsExactly("tool", "answer");
+    assertThat(events.getLast().answerText()).contains("复核失败");
+    org.mockito.Mockito.verifyNoInteractions(answerClient);
   }
 
   @Test

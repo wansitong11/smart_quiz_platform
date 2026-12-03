@@ -41,7 +41,7 @@ class PaperUploadOwnerTest {
     existing.setId(10L);
     existing.setInputStatus(AsyncTaskStatus.PENDING);
     when(ownerScope.currentUserId()).thenReturn(42L);
-    when(contentTypes.detectContentType(any(), anyString())).thenReturn("text/plain");
+    when(contentTypes.detectContentType(any(byte[].class), anyString())).thenReturn("text/plain");
     when(hashes.calculateHash(any(byte[].class))).thenReturn("hash");
     when(papers.findByFileHashScoped("hash", 42L)).thenReturn(Optional.of(existing));
 

@@ -1,5 +1,6 @@
 package interview.guide.modules.interview.listener;
 
+import interview.guide.modules.interview.config.InterviewEvaluationRecoveryProperties;
 import java.time.LocalDateTime;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
@@ -12,11 +13,15 @@ import org.springframework.stereotype.Component;
 public class EvaluateOutboxScheduler {
   private final JdbcTemplate jdbc;
   private final EvaluateStreamProducer producer;
+  private final InterviewEvaluationRecoveryProperties properties;
 
   private record PendingTask(String sessionId, String taskId) {}
 
   @Scheduled(fixedDelayString = "${app.async.recovery.interview-evaluate.interval-ms:60000}")
   public void dispatchPending() {
+    if (!properties.isEnabled()) {
+      return;
+    }
     LocalDateTime threshold = LocalDateTime.now().minusMinutes(15);
     List<PendingTask> tasks = jdbc.query("SELECT o.session_id, o.evaluate_task_id "
             + "FROM interview_evaluation_outbox o JOIN practice_sessions s ON s.session_id = o.session_id "

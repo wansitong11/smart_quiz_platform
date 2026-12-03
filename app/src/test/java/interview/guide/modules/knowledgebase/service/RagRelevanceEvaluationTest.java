@@ -287,6 +287,7 @@ class RagRelevanceEvaluationTest {
   private List<Captured> capture(List<Sample> samples) throws Exception {
     List<Captured> captured = new ArrayList<>();
     var service = service(new Parameters(.4, .2), true);
+    var retriever = (RagRetriever) ReflectionTestUtils.getField(service, "retriever");
     for (Sample sample : samples) {
       for (int repetition = 1; repetition <= 3; repetition++) {
         String history = sample.history().stream().map(message -> "用户: " + message.getText())
@@ -294,8 +295,7 @@ class RagRelevanceEvaluationTest {
         String oldQuery = registry.getPlainChatClient().prompt().user(new PromptTemplate(LEGACY_REWRITE)
             .render(Map.of("question", sample.question(), "history", history))).call().content();
         if (oldQuery == null || oldQuery.isBlank()) oldQuery = sample.question();
-        String newQuery = ReflectionTestUtils.invokeMethod(service, "rewriteQuestion",
-            sample.question(), sample.history());
+        String newQuery = retriever.rewriteQuestion(sample.question(), sample.history());
         int length = sample.question().replaceAll("\\s+", "").length();
         int topK = length <= 4 ? 20 : length <= 12 ? 12 : 8;
         double minScore = length <= 4 ? .18 : .28;
@@ -380,13 +380,14 @@ class RagRelevanceEvaluationTest {
 
   private void validateRewriteConstraints() throws Exception {
     var service = service(new Parameters(.4, .2), true);
+    var retriever = (RagRetriever) ReflectionTestUtils.getField(service, "retriever");
     List<String> exact = List.of("圆心角", "OAuth2", "它的步骤是什么",
         "OAuth2 的 client_id 不是 client_secret，对吗",
         "只有相隔 3 年时才这样画吗，不包括 1 年吗");
     List<Map<String, String>> checks = new ArrayList<>();
     report.put("rewriteConstraints", checks);
     for (String question : exact) {
-      String rewritten = ReflectionTestUtils.invokeMethod(service, "rewriteQuestion", question, List.of());
+      String rewritten = retriever.rewriteQuestion(question, List.of());
       checks.add(Map.of("question", question, "rewritten", rewritten));
       assertThat(rewritten).isEqualTo(question);
     }

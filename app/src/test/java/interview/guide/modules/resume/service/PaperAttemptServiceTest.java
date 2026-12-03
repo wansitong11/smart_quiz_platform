@@ -281,6 +281,42 @@ class PaperAttemptServiceTest {
   }
 
   @Test
+  @DisplayName("当前切题任务的无答案草稿可以复用")
+  void reusesDraftFromCurrentAnalysisTask() {
+    PracticeSessionEntity draft = session(PracticeSessionEntity.SessionStatus.CREATED);
+    draft.setSourceAnalysisTaskId("current-task");
+    when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(readyPaper()));
+    when(interviewPersistenceService.findByResumeId(PAPER_ID)).thenReturn(List.of(draft));
+    InterviewSessionDTO existing = new InterviewSessionDTO("existing-session", "", 2, 0, List.of(),
+        InterviewSessionDTO.SessionStatus.CREATED, null, null, null, null);
+    when(interviewSessionService.getSession("existing-session")).thenReturn(existing);
+
+    assertThat(service.startAttempt(PAPER_ID).sessionId()).isEqualTo("existing-session");
+    verify(interviewSessionService).markPaperAttemptStarted("existing-session");
+    verify(structureService, never()).build(PAPER_ID);
+  }
+
+  @Test
+  @DisplayName("同版本重新切题后保留旧草稿并新建作答")
+  void ignoresDraftFromPreviousAnalysisTaskAtSameRevision() {
+    PracticeSessionEntity draft = session(PracticeSessionEntity.SessionStatus.CREATED);
+    draft.setSourceAnalysisTaskId("previous-task");
+    when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(readyPaper()));
+    when(interviewPersistenceService.findByResumeId(PAPER_ID)).thenReturn(List.of(draft));
+    when(structureService.build(PAPER_ID)).thenReturn(built(treeWithAnsweredQuestions()));
+    InterviewSessionDTO created = new InterviewSessionDTO("new-session", "", 2, 0, List.of(),
+        InterviewSessionDTO.SessionStatus.CREATED, null, null, null, null);
+    when(interviewSessionService.createSessionFromQuestions(
+        any(), any(), any(), any(), any(), any(), any(), eq(PAPER_ID), eq("PAPER")))
+        .thenReturn(created);
+    when(interviewSessionService.getSession("new-session")).thenReturn(created);
+
+    assertThat(service.startAttempt(PAPER_ID).sessionId()).isEqualTo("new-session");
+    verify(interviewSessionService, never()).markPaperAttemptStarted("existing-session");
+    verify(interviewSessionService).markPaperAttemptStarted("new-session");
+  }
+
+  @Test
   @DisplayName("材料还没有切题结果时拒绝开始作答")
   void rejectsPaperWithoutExtraction() {
     when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(readyPaper()));

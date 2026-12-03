@@ -184,9 +184,10 @@ public class KnowledgeBaseQueryService {
         this.queryProperties = queryProperties;
         this.evidenceReviewService = evidenceReviewService;
         this.prompts = new RagPromptRenderer(queryProperties, resourceLoader);
-        this.retriever = new RagRetriever(queryProperties);
         this.evidenceService = new RagEvidenceService(ownerScope, knowledgeBaseRepository,
             contextAssembler, queryProperties, evidenceReviewService);
+        this.retriever = new RagRetriever(queryProperties, vectorService, ragMetrics,
+            llmProviderRegistry, prompts, evidenceService);
         this.rewriteEnabled = queryProperties.getRewrite().isEnabled();
         this.mergeOriginalQuery = queryProperties.getSearch().isMergeOriginalQuery();
         this.shortQueryLength = queryProperties.getSearch().getShortQueryLength();
@@ -1163,16 +1164,9 @@ public class KnowledgeBaseQueryService {
     }
 
     private QueryContext buildQueryContext(String originalQuestion, List<Message> history) {
-        String normalizedQuestion = normalizeQuestion(originalQuestion);
-        long rewriteStart = System.nanoTime();
-        String rewrittenQuestion = rewriteQuestion(normalizedQuestion, history);
-        long rewriteDurationMs = (System.nanoTime() - rewriteStart) / 1_000_000;
-        Set<String> candidates = new LinkedHashSet<>();
-        candidates.add(rewrittenQuestion);
-        candidates.add(normalizedQuestion);
-
-        SearchParams searchParams = resolveSearchParams(normalizedQuestion);
-        return new QueryContext(normalizedQuestion, new ArrayList<>(candidates), searchParams, rewriteDurationMs);
+        var context = retriever.buildQueryContext(originalQuestion, history);
+        return new QueryContext(context.originalQuestion(), context.candidateQueries(),
+            new SearchParams(context.searchParams().topK(), context.searchParams().minScore()), context.rewriteDurationMs());
     }
 
     private List<Message> sanitizeHistory(List<Message> history) {
@@ -1199,45 +1193,9 @@ public class KnowledgeBaseQueryService {
 
     private List<Document> retrieveRelevantDocs(QueryContext queryContext, ResolvedScope scope,
         List<String> attemptedQueries, RagEvidenceSession evidence) {
-        scope = authorizeScope(scope, evidence);
-        if (scope == null || scope.knowledgeBaseIds().isEmpty()) return List.of();
-        List<String> candidates = queryContext.candidateQueries();
-        if (mergeOriginalQuery && candidates.size() > 1
-                && !candidates.get(0).equals(candidates.get(1))) {
-            return retrieveAndMerge(queryContext, scope, attemptedQueries);
-        }
-        int topK = queryContext.searchParams().topK();
-        int poolSize = poolSize(topK);
-        for (int i = 0; i < candidates.size(); i++) {
-            String candidateQuery = candidates.get(i);
-            if (candidateQuery.isBlank()) {
-                continue;
-            }
-            if (attemptedQueries != null) {
-                attemptedQueries.add(candidateQuery);
-            }
-            long startNanos = System.nanoTime();
-            List<Document> candidatesDocs = vectorService.similaritySearch(
-                candidateQuery,
-                scope.knowledgeBaseIds(),
-                poolSize,
-                queryContext.searchParams().minScore()
-            );
-            Set<Long> allowedIds = new LinkedHashSet<>(scope.knowledgeBaseIds());
-            candidatesDocs = candidatesDocs.stream()
-                .filter(doc -> allowedIds.contains(knowledgeBaseIdOf(doc))).toList();
-            List<Document> docs = selectCandidateDocuments(candidatesDocs, topK);
-            long durationMs = (System.nanoTime() - startNanos) / 1_000_000;
-            log.info("RAG 检索完成: scope={}, kbCount={}, questionLength={}, queryVariant={}, "
-                    + "poolSize={}, hits={}, durationMs={}",
-                scope.kind(), scope.knowledgeBaseIds().size(), candidateQuery.length(),
-                i == 0 ? "rewritten" : "original", poolSize, docs.size(), durationMs);
-            if (hasEffectiveHit(docs)) {
-                ragMetrics.recordRetrievalHits("single", docs.size());
-                return docs;
-            }
-        }
-        return List.of();
+        return retriever.retrieve(new RagRetriever.QueryContext(queryContext.originalQuestion(),
+            queryContext.candidateQueries(), new RagRetriever.SearchParams(queryContext.searchParams().topK(),
+            queryContext.searchParams().minScore()), queryContext.rewriteDurationMs()), scope, attemptedQueries, evidence);
     }
 
     /**

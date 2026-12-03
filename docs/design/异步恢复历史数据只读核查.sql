@@ -53,4 +53,11 @@ FROM vector_store
 WHERE metadata->>'kb_vector_job_id' IS NOT NULL
 GROUP BY metadata->>'kb_target_id', metadata->>'kb_vector_job_id';
 
+-- 仅列出候选对象与引用情况；未引用不代表可以删除。
+SELECT candidate.object_key, candidate.paper_id, candidate.input_task_id,
+       candidate.attempt_id, candidate.verified, candidate.created_at
+FROM paper_input_object_candidates candidate
+WHERE NOT EXISTS (SELECT 1 FROM paper_pages page WHERE page.image_key = candidate.object_key)
+  AND NOT EXISTS (SELECT 1 FROM paper_assets asset WHERE asset.storage_key = candidate.object_key);
+
 ROLLBACK;

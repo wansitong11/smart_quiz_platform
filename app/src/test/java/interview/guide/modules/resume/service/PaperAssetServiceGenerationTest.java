@@ -26,7 +26,7 @@ class PaperAssetServiceGenerationTest {
   private final PaperAssetRepository repository = mock(PaperAssetRepository.class);
   private final FileStorageService storageService = mock(FileStorageService.class);
   private final PaperAssetService service =
-      new PaperAssetService(repository, storageService);
+      new PaperAssetService(repository, storageService, mock(PaperInputObjectService.class));
 
   @Test
   @DisplayName("不同识别代次生成不同 assetKey 且不覆盖旧资源")

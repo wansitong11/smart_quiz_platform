@@ -46,6 +46,15 @@ class PaperInputPublishServiceTest {
     verify(pages, never()).deleteByPaperId(1L);
   }
 
+  @Test
+  @DisplayName("未校验的对象不能发布")
+  void unverifiedObjectCannotPublish() {
+    when(papers.findByIdForUpdate(1L)).thenReturn(Optional.of(processing()));
+    assertThatThrownBy(() -> service.publish(1L, "task", "attempt", "PDF", true, prepared()))
+        .isInstanceOf(BusinessException.class);
+    verify(pages, never()).saveAll(org.mockito.ArgumentMatchers.any());
+  }
+
   private PracticePaperEntity processing() {
     PracticePaperEntity paper = new PracticePaperEntity();
     paper.setInputStatus(AsyncTaskStatus.PROCESSING);

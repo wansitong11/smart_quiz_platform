@@ -112,6 +112,7 @@ public class PaperRecognitionService {
   private final PageTextMerger pageTextMerger;
   private final List<DocumentParser> documentParsers;
   private final PaperAssetService assetService;
+  private final PaperInputObjectService inputObjects;
   private final PaperContentGuard paperContentGuard;
   private final PaperStructureService structureService;
   private final LlmProviderRegistry llmProviderRegistry;
@@ -144,6 +145,7 @@ public class PaperRecognitionService {
       PageTextMerger pageTextMerger,
       List<DocumentParser> documentParsers,
       PaperAssetService assetService,
+      PaperInputObjectService inputObjects,
       PaperContentGuard paperContentGuard,
       PaperStructureService structureService,
       LlmProviderRegistry llmProviderRegistry,
@@ -175,6 +177,7 @@ public class PaperRecognitionService {
     this.pageTextMerger = pageTextMerger;
     this.documentParsers = documentParsers;
     this.assetService = assetService;
+    this.inputObjects = inputObjects;
     this.paperContentGuard = paperContentGuard;
     this.structureService = structureService;
     this.llmProviderRegistry = llmProviderRegistry;
@@ -438,7 +441,7 @@ public class PaperRecognitionService {
         String imageKey = null;
         if (parsed.pageImage() != null && parsed.pageImage().length > 0) {
           long uploadStart = System.nanoTime();
-          imageKey = storageService.uploadPageImage(
+          imageKey = inputObjects.uploadPage(
               paper.getId(), pageNo, taskId, attemptId, parsed.pageImage());
           PaperFlowLog.event("PAGE_IMAGE_STORED paperId={}, pageNo={}, bytes={}, key={}, "
                   + "durationMs={}",

@@ -14,6 +14,9 @@ import interview.guide.modules.resume.repository.ResumeRepository;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -49,6 +52,17 @@ public class PaperInputPublishService {
         || preparedPages.stream().map(PaperPageEntity::getPageNo).distinct().count() != preparedPages.size()
         || preparedPages.stream().mapToInt(PaperPageEntity::getPageNo).max().orElse(0) != preparedPages.size()) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "输入页面不完整，请重新上传");
+    }
+    Set<String> objectKeys = Stream.concat(
+        preparedPages.stream().map(PaperPageEntity::getImageKey),
+        prepared.assets().stream().map(asset -> asset.getStorageKey()))
+        .filter(Objects::nonNull).collect(Collectors.toSet());
+    List<String> verifiedKeys = jdbc.queryForList(
+        "SELECT object_key FROM paper_input_object_candidates WHERE paper_id = ? "
+            + "AND input_task_id = ? AND attempt_id = ? AND verified = TRUE",
+        String.class, paperId, taskId, attemptId);
+    if (!verifiedKeys.containsAll(objectKeys)) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "输入对象未完成校验，请重新上传");
     }
     String text = null;
     if (!vision) {

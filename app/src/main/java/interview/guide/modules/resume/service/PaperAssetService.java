@@ -30,6 +30,7 @@ public class PaperAssetService {
 
   private final PaperAssetRepository assetRepository;
   private final FileStorageService storageService;
+  private final PaperInputObjectService inputObjects;
 
   public PageAssetWriteResult prepareInputGeneration(
       Long paperId, int pageNo, List<DocAsset> assets, String taskId, String attemptId) {
@@ -39,8 +40,8 @@ public class PaperAssetService {
       String versionedKey = PaperAssetKey.versioned(asset.key(), attemptId);
       String storageKey = null;
       if (asset.bytes() != null && asset.bytes().length > 0) {
-        storageKey = storageService.uploadBytes(asset.bytes(), paperId + "-" + versionedKey + ".jpg",
-            "image/jpeg", "papers/" + paperId + "/input/" + taskId + "/" + attemptId + "/assets");
+        storageKey = inputObjects.uploadAsset(paperId, paperId + "-" + versionedKey + ".jpg",
+            taskId, attemptId, asset.bytes());
       }
       PaperAssetEntity entity = new PaperAssetEntity();
       entity.setPaperId(paperId);

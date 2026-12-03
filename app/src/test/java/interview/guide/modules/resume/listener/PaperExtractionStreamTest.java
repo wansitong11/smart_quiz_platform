@@ -116,6 +116,7 @@ class PaperExtractionStreamTest {
   private PracticePaperEntity paper(String paperText, String storageKey, String filename) {
     PracticePaperEntity paper = new PracticePaperEntity();
     paper.setId(5L);
+    paper.setAnalysisTaskId("task-1");
     paper.setResumeText(paperText);
     paper.setStorageKey(storageKey);
     paper.setOriginalFilename(filename);
@@ -124,7 +125,7 @@ class PaperExtractionStreamTest {
 
   private PaperExtractionStreamConsumer.PaperExtractPayload payload() {
     PaperExtractionStreamConsumer.PaperExtractPayload payload =
-        new PaperExtractionStreamConsumer.PaperExtractPayload(5L);
+        new PaperExtractionStreamConsumer.PaperExtractPayload(5L, "task-1");
     payload.setAttemptId("attempt-1");
     return payload;
   }
@@ -146,17 +147,18 @@ class PaperExtractionStreamTest {
     void shouldFillOwnerAndFeatureWhenContextMissing() {
       when(resumeRepository.findOwnerIdById(5L)).thenReturn(Optional.of(3L));
 
-      producer.sendExtractTask(5L);
+      producer.sendExtractTask(5L, "task-1");
 
       @SuppressWarnings("unchecked")
       ArgumentCaptor<Map<String, String>> captor = ArgumentCaptor.forClass(Map.class);
       verify(redisService).streamAdd(anyString(), captor.capture(), anyInt());
       assertThat(captor.getValue())
           .containsEntry("paperId", "5")
+          .containsEntry("taskId", "task-1")
           .containsEntry("retryCount", "0")
           .containsEntry("ownerId", "3")
           .containsEntry("aiFeature", "PAPER_EXTRACTION")
-          .hasSize(4);
+          .hasSize(5);
     }
 
     @Test
@@ -165,7 +167,7 @@ class PaperExtractionStreamTest {
       AiCallContextHolder.set(new AiCallContext(
           7L, AiFeature.PAPER_IMPORT, "upload", "req-1", "op-1", "SYNC"));
 
-      producer.sendExtractTask(5L);
+      producer.sendExtractTask(5L, "task-1");
 
       @SuppressWarnings("unchecked")
       ArgumentCaptor<Map<String, String>> captor = ArgumentCaptor.forClass(Map.class);
@@ -173,13 +175,14 @@ class PaperExtractionStreamTest {
       verify(resumeRepository, never()).findOwnerIdById(anyLong());
       assertThat(captor.getValue())
           .containsEntry("paperId", "5")
+          .containsEntry("taskId", "task-1")
           .containsEntry("retryCount", "0")
           .containsEntry("ownerId", "7")
           .containsEntry("aiFeature", "PAPER_IMPORT")
           .containsEntry("aiOperation", "upload")
           .containsEntry("aiOperationId", "op-1")
           .containsEntry("aiRequestId", "req-1")
-          .hasSize(7);
+          .hasSize(8);
     }
   }
 
@@ -192,7 +195,7 @@ class PaperExtractionStreamTest {
     void shouldIgnoreUnknownFields() {
       PaperExtractionStreamConsumer.PaperExtractPayload payload = consumer.parsePayload(
           new StreamMessageId(0, 0),
-          Map.of("paperId", "5", "content", "旧格式正文", "retryCount", "0"));
+          Map.of("paperId", "5", "taskId", "task-1", "content", "旧格式正文", "retryCount", "0"));
 
       assertThat(payload.paperId()).isEqualTo(5L);
     }
@@ -206,9 +209,8 @@ class PaperExtractionStreamTest {
       when(structureService.build(5L)).thenReturn(built);
       when(answerKeyPreparationService.prepare(eq(5L), eq(built), any(Runnable.class)))
           .thenReturn(new AnswerKeyPreparationService.PreparedAnswerKeys(built, List.of()));
-      when(interviewSessionService.createSessionFromQuestions(
-          any(), any(), any(), eq("chinese"), anyString(), any(), any(), eq(5L), eq("PAPER")))
-          .thenReturn(createdSession());
+      when(persistenceService.finishExtraction(eq(5L), eq("attempt-1"), eq("task-1"), any()))
+          .thenReturn("session-1");
       givenHeartbeatSucceeds();
 
       consumer.processBusiness(payload());
@@ -216,8 +218,8 @@ class PaperExtractionStreamTest {
       verify(parseService, never()).downloadAndParseContent(anyString(), anyString());
       verify(textPageBootstrapper).ensureReadyTextPage(5L, "数据库中的试卷正文");
       verify(structureService).build(5L);
-      verify(persistenceService).saveExtractionSummaryIfOwned(
-          eq(5L), eq("attempt-1"), any(PaperExtractionResult.class), eq("session-1"));
+      verify(persistenceService).finishExtraction(
+          eq(5L), eq("attempt-1"), eq("task-1"), any(PaperExtractionResult.class));
     }
 
     @Test
@@ -230,9 +232,8 @@ class PaperExtractionStreamTest {
       when(structureService.build(5L)).thenReturn(built);
       when(answerKeyPreparationService.prepare(eq(5L), eq(built), any(Runnable.class)))
           .thenReturn(new AnswerKeyPreparationService.PreparedAnswerKeys(built, List.of()));
-      when(interviewSessionService.createSessionFromQuestions(
-          any(), any(), any(), anyString(), anyString(), any(), any(), eq(5L), eq("PAPER")))
-          .thenReturn(createdSession());
+      when(persistenceService.finishExtraction(eq(5L), eq("attempt-1"), eq("task-1"), any()))
+          .thenReturn("session-1");
       givenHeartbeatSucceeds();
 
       consumer.processBusiness(payload());
@@ -240,8 +241,8 @@ class PaperExtractionStreamTest {
       verify(persistenceService).updateResumeText(5L, "恢复的试卷正文");
       verify(textPageBootstrapper).ensureReadyTextPage(5L, "恢复的试卷正文");
       verify(structureService).build(5L);
-      verify(persistenceService).saveExtractionSummaryIfOwned(
-          eq(5L), eq("attempt-1"), any(PaperExtractionResult.class), eq("session-1"));
+      verify(persistenceService).finishExtraction(
+          eq(5L), eq("attempt-1"), eq("task-1"), any(PaperExtractionResult.class));
     }
 
     @Test

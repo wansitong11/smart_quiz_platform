@@ -114,7 +114,8 @@ public class ResumeUploadService {
         }
 
         // 7. 发送分析任务到 Redis Stream；投递失败时文件与实体保留（手动重试依据），返回真实状态
-        boolean enqueueAccepted = paperExtractionProducer.sendExtractTask(savedResume.getId());
+        boolean enqueueAccepted = paperExtractionProducer.sendExtractTask(
+            savedResume.getId(), savedResume.getAnalysisTaskId());
 
         long totalTime = System.currentTimeMillis() - startTime;
         log.info("简历上传处理完成: {}, resumeId={} - 总耗时: {}ms (解析+存储+入库)",
@@ -279,6 +280,7 @@ public class ResumeUploadService {
 
         log.info("开始重新分析简历: resumeId={}", resumeId);
 
+        String taskId = java.util.UUID.randomUUID().toString();
         transactionalExecutor.run(() -> {
             PracticePaperEntity resume = resumeRepository
                 .findByIdScoped(resumeId, ownerScope.effectiveOwnerId())
@@ -286,6 +288,7 @@ public class ResumeUploadService {
             resume.setAnalysisStatus(AsyncTaskStatus.PENDING);
             resume.setAnalysisError(null);
             resume.setAnalysisAttemptId(null);
+            resume.setAnalysisTaskId(taskId);
             java.time.LocalDateTime now = java.time.LocalDateTime.now();
             resume.setAnalysisUpdatedAt(now);
             resumeRepository.save(resume);
@@ -295,7 +298,7 @@ public class ResumeUploadService {
         resumeRepository.resetAnalysisRecoveryCount(resumeId);
 
         // 事务提交后再发送分析任务到 Stream；投递失败必须让调用方感知
-        if (!paperExtractionProducer.sendExtractTask(resumeId)) {
+        if (!paperExtractionProducer.sendExtractTask(resumeId, taskId)) {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR, "任务投递失败，请稍后重试");
         }
 

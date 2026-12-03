@@ -85,6 +85,17 @@ public class InterviewPersistenceService {
             skillId, difficulty, "NORMAL", null, null, requestId);
     }
 
+    @Transactional(rollbackFor = Exception.class)
+    public PracticeSessionEntity saveExtractionSession(String sessionId, Long paperId,
+                                                       int totalQuestions, PaperTree paperTree,
+                                                       String skillId, String difficulty,
+                                                       String subjectCategory, String taskId) {
+        PracticeSessionEntity session = saveSessionInternal(sessionId, paperId, totalQuestions,
+            paperTree, null, skillId, difficulty, "PAPER", null, subjectCategory, null);
+        session.setAnalysisTaskId(taskId);
+        return sessionRepository.save(session);
+    }
+
     /**
      * 建「无题目的壳会话」：题目由异步出题 worker 后续写入。
      * 与 saveSessionInternal 的差异只有 questionStatus / questionGenRequestJson / 空树。

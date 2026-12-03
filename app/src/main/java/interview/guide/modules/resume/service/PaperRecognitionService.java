@@ -379,6 +379,7 @@ public class PaperRecognitionService {
       throw new BusinessException(ErrorCode.PAPER_PARSE_FAILED, "无法从文件中提取文本内容");
     }
 
+    String taskId = java.util.UUID.randomUUID().toString();
     transactionalExecutor.run(() -> {
       PracticePaperEntity saved = resumeRepository.findById(paper.getId()).orElseThrow();
       saved.setResumeText(merge.text());
@@ -389,16 +390,17 @@ public class PaperRecognitionService {
       saved.setAnalysisStatus(AsyncTaskStatus.PENDING);
       saved.setAnalysisError(null);
       saved.setAnalysisAttemptId(null);
+      saved.setAnalysisTaskId(taskId);
       saved.setAnalysisUpdatedAt(LocalDateTime.now());
       resumeRepository.save(saved);
     });
 
-    if (!extractionProducer.sendExtractTask(paper.getId())) {
+    if (!extractionProducer.sendExtractTask(paper.getId(), taskId)) {
       PaperFlowLog.error("DIRECT_EXTRACTION_ENQUEUE_FAILED paperId={}",
           new BusinessException(ErrorCode.INTERNAL_ERROR, "切题任务投递失败"),
           paper.getId());
-      transactionalExecutor.run(() -> resumeRepository.failAnalyzeIfPending(
-          paper.getId(), "切题任务投递失败，请稍后重试", LocalDateTime.now()));
+      transactionalExecutor.run(() -> resumeRepository.failAnalyzeTaskIfPending(
+          paper.getId(), taskId, "切题任务投递失败，请稍后重试", LocalDateTime.now()));
       return new PaperUploadResult(paper.getId(), totalPages, RecognitionStatus.FAILED,
           ProcessingPath.DIRECT_EXTRACTION, false,
           "试卷已保存，但切题任务投递失败，请稍后重试");
@@ -1570,6 +1572,7 @@ public class PaperRecognitionService {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "各页文本为空，无法切题");
     }
 
+    String taskId = java.util.UUID.randomUUID().toString();
     transactionalExecutor.run(() -> {
       paper.setResumeText(merge.text());
       paper.setPageCount(readyPages.size());
@@ -1580,12 +1583,13 @@ public class PaperRecognitionService {
       paper.setAnalysisStatus(AsyncTaskStatus.PENDING);
       paper.setAnalysisError(null);
       paper.setAnalysisAttemptId(null);
+      paper.setAnalysisTaskId(taskId);
       paper.setAnalysisUpdatedAt(LocalDateTime.now());
       resumeRepository.save(paper);
       resumeRepository.incrementContentRevision(paperId, LocalDateTime.now());
     });
 
-    if (!extractionProducer.sendExtractTask(paperId)) {
+    if (!extractionProducer.sendExtractTask(paperId, taskId)) {
       PaperFlowLog.error("PAPER_CONFIRM_ENQUEUE_FAILED paperId={}",
           new BusinessException(ErrorCode.INTERNAL_ERROR, "切题任务投递失败"), paperId);
       throw new BusinessException(ErrorCode.INTERNAL_ERROR, "切题任务投递失败，请稍后重试");

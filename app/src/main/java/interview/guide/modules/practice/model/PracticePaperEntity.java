@@ -86,6 +86,9 @@ public class PracticePaperEntity {
     @Column(name = "analysis_attempt_id", length = 36)
     private String analysisAttemptId;
 
+    @Column(name = "analysis_task_id", length = 36)
+    private String analysisTaskId;
+
     // 分析错误信息（失败时记录）
     @Column(length = 500)
     private String analysisError;
@@ -273,6 +276,14 @@ public class PracticePaperEntity {
 
     public void setAnalysisAttemptId(String analysisAttemptId) {
         this.analysisAttemptId = analysisAttemptId;
+    }
+
+    public String getAnalysisTaskId() {
+        return analysisTaskId;
+    }
+
+    public void setAnalysisTaskId(String analysisTaskId) {
+        this.analysisTaskId = analysisTaskId;
     }
 
     public void setAnalysisStatus(AsyncTaskStatus analysisStatus) {

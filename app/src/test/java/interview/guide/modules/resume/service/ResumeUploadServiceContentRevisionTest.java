@@ -59,7 +59,7 @@ class ResumeUploadServiceContentRevisionTest {
     paper.setId(paperId);
     when(ownerScope.effectiveOwnerId()).thenReturn(1L);
     when(resumeRepository.findByIdScoped(paperId, 1L)).thenReturn(Optional.of(paper));
-    when(paperExtractionProducer.sendExtractTask(paperId)).thenReturn(true);
+    when(paperExtractionProducer.sendExtractTask(eq(paperId), any())).thenReturn(true);
     doAnswer(invocation -> {
       Runnable action = invocation.getArgument(1);
       action.run();
@@ -76,7 +76,7 @@ class ResumeUploadServiceContentRevisionTest {
     verify(paperContentGuard).prepareForContentChange(paperId);
     verify(resumeRepository).save(paper);
     verify(resumeRepository).incrementContentRevision(eq(paperId), any(LocalDateTime.class));
-    verify(paperExtractionProducer).sendExtractTask(paperId);
+    verify(paperExtractionProducer).sendExtractTask(eq(paperId), any());
     verify(resumeRepository).resetAnalysisRecoveryCount(anyLong());
   }
 

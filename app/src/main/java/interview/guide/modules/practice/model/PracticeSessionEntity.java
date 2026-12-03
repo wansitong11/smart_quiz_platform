@@ -38,6 +38,9 @@ public class PracticeSessionEntity {
     // 创建请求幂等键（仅文字练习创建链路使用）
     @Column(name = "request_id", unique = true, length = 64)
     private String requestId;
+
+    @Column(name = "analysis_task_id", length = 36)
+    private String analysisTaskId;
     
     // 练习学科
     @Column(length = 64)

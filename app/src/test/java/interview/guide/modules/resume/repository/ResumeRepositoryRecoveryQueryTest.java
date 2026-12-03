@@ -43,6 +43,25 @@ class ResumeRepositoryRecoveryQueryTest {
   private EntityManager entityManager;
 
   @Test
+  @DisplayName("旧任务无标识时不自动恢复，消息代次不同时不能领取")
+  void excludesLegacyAndRejectsMismatchedTask() {
+    PracticePaperEntity legacy = paper("legacy", RecognitionStatus.NONE, "正文");
+    legacy.setAnalysisTaskId(null);
+    PracticePaperEntity current = paper("current", RecognitionStatus.NONE, "正文");
+    repository.saveAll(List.of(legacy, current));
+    entityManager.flush();
+
+    List<PracticePaperEntity> stale = repository.findStaleExtractableByAnalysisStatus(
+        AsyncTaskStatus.PENDING, LocalDateTime.now().minusMinutes(10), PageRequest.of(0, 10));
+    assertThat(stale).extracting(PracticePaperEntity::getFileHash).contains("current")
+        .doesNotContain("legacy");
+    assertThat(repository.tryMarkAnalyzeProcessing(current.getId(), "attempt", "old-task",
+        LocalDateTime.now())).isZero();
+    assertThat(repository.tryMarkAnalyzeProcessing(current.getId(), "attempt", "task-1",
+        LocalDateTime.now())).isEqualTo(1);
+  }
+
+  @Test
   @DisplayName("只扫描正文就绪且已确认或纯文字的试卷")
   void scansOnlyExtractablePapers() {
     PracticePaperEntity unconfirmed = paper(
@@ -172,6 +191,7 @@ class ResumeRepositoryRecoveryQueryTest {
       String resumeText
   ) {
     PracticePaperEntity paper = new PracticePaperEntity();
+    paper.setAnalysisTaskId("task-1");
     paper.setOwnerId(1L);
     paper.setFileHash(fileHash);
     paper.setOriginalFilename(fileHash + ".pdf");

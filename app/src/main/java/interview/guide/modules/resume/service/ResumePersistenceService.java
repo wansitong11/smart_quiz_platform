@@ -9,6 +9,11 @@ import interview.guide.modules.resume.mapper.ResumeMapper;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.service.InterviewPersistenceService;
+import interview.guide.common.model.AsyncTaskStatus;
+import interview.guide.common.constant.CommonConstants.InterviewDefaults;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
 import interview.guide.modules.resume.repository.ResumeAnalysisRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
@@ -25,6 +30,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * 简历持久化服务
@@ -41,6 +47,7 @@ public class ResumePersistenceService {
     private final ResumeMapper resumeMapper;
     private final FileHashService fileHashService;
     private final OwnerScope ownerScope;
+    private final InterviewPersistenceService interviewPersistenceService;
     
     /**
      * 检查简历是否已存在（基于文件内容hash）
@@ -87,6 +94,7 @@ public class ResumePersistenceService {
             resume.setStorageKey(storageKey);
             resume.setStorageUrl(storageUrl);
             resume.setResumeText(resumeText);
+            resume.setAnalysisTaskId(UUID.randomUUID().toString());
             // 进展时间初始化：NULL 会被 stale 扫描的阈值比较排除
             resume.setAnalysisUpdatedAt(java.time.LocalDateTime.now());
 
@@ -164,6 +172,38 @@ public class ResumePersistenceService {
         paper.setAnalysisUpdatedAt(java.time.LocalDateTime.now());
         resumeRepository.save(paper);
         return saveExtractionSummaryInternal(paper, result, practiceSessionId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public String finishExtraction(Long paperId, String attemptId, String taskId,
+                                   PaperExtractionResult result) {
+        PracticePaperEntity paper = resumeRepository.findByIdForUpdate(paperId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.PAPER_NOT_FOUND, "试卷不存在"));
+        if (paper.getAnalysisStatus() != AsyncTaskStatus.PROCESSING
+            || !Objects.equals(paper.getAnalysisAttemptId(), attemptId)
+            || taskId == null || !Objects.equals(paper.getAnalysisTaskId(), taskId)) {
+            throw new BusinessException(ErrorCode.PAPER_EXTRACTION_FAILED, "试卷切题任务执行权已失效");
+        }
+        if (result == null || result.isEmpty() || result.paperTree() == null
+            || result.paperTree().flattenQuestions().size() != result.questions().size()
+            || result.questions().stream().anyMatch(question -> question == null
+                || question.question() == null || question.question().isBlank())) {
+            throw new BusinessException(ErrorCode.PAPER_EXTRACTION_FAILED, "试卷切题结果不完整");
+        }
+        String sessionId = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
+        PracticeSessionEntity session = interviewPersistenceService.saveExtractionSession(
+            sessionId, paperId, result.questions().size(), result.paperTree(), result.subjectId(),
+            InterviewDefaults.DIFFICULTY, null, taskId);
+        saveExtractionSummaryInternal(paper, result, session.getSessionId());
+        if (paper.getRecognitionStatus() == RecognitionStatus.EXTRACTING) {
+            paper.setRecognitionStatus(RecognitionStatus.READY);
+        }
+        paper.setAnalysisStatus(AsyncTaskStatus.COMPLETED);
+        paper.setAnalysisError(null);
+        paper.setAnalysisAttemptId(null);
+        paper.setAnalysisUpdatedAt(java.time.LocalDateTime.now());
+        resumeRepository.save(paper);
+        return session.getSessionId();
     }
 
     /**

@@ -6,13 +6,11 @@ import interview.guide.common.ai.RetryableFailureClassifier;
 import interview.guide.common.ai.StructuredOutputInvoker;
 import interview.guide.common.ai.VisionRequestRejectedException;
 import interview.guide.common.constant.AsyncTaskStreamConstants;
-import interview.guide.common.constant.CommonConstants.InterviewDefaults;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
-import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.practice.port.PracticeSessionPort;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.repository.ResumeRepository;
@@ -77,14 +75,20 @@ public class PaperExtractionStreamConsumer
     static final class PaperExtractPayload {
 
         private final Long paperId;
+        private final String taskId;
         private String attemptId;
 
-        PaperExtractPayload(Long paperId) {
+        PaperExtractPayload(Long paperId, String taskId) {
             this.paperId = paperId;
+            this.taskId = taskId;
         }
 
         Long paperId() {
             return paperId;
+        }
+
+        String taskId() {
+            return taskId;
         }
 
         String attemptId() {
@@ -129,7 +133,8 @@ public class PaperExtractionStreamConsumer
     @Override
     protected PaperExtractPayload parsePayload(StreamMessageId messageId, Map<String, String> data) {
         String paperIdStr = data.get(AsyncTaskStreamConstants.FIELD_PAPER_ID);
-        if (paperIdStr == null) {
+        String taskId = data.get(AsyncTaskStreamConstants.FIELD_TASK_ID);
+        if (paperIdStr == null || taskId == null || taskId.isBlank()) {
             PaperFlowLog.warn("PAPER_EXTRACT_MESSAGE_INVALID messageId={}, fields={}",
                 messageId, data == null ? null : data.keySet());
             log.warn("消息格式错误，跳过: messageId={}", messageId);
@@ -137,7 +142,7 @@ public class PaperExtractionStreamConsumer
         }
         // 正文以数据库实体为事实来源，消息里只传 ID
         try {
-            PaperExtractPayload payload = new PaperExtractPayload(Long.parseLong(paperIdStr));
+            PaperExtractPayload payload = new PaperExtractPayload(Long.parseLong(paperIdStr), taskId);
             PaperFlowLog.event("PAPER_EXTRACT_MESSAGE_PARSED messageId={}, paperId={}, fields={}",
                 messageId, payload.paperId(), data);
             return payload;
@@ -175,7 +180,7 @@ public class PaperExtractionStreamConsumer
     protected boolean tryMarkProcessing(PaperExtractPayload payload) {
         String attemptId = UUID.randomUUID().toString();
         boolean claimed = resumeRepository.tryMarkAnalyzeProcessing(
-            payload.paperId(), attemptId, java.time.LocalDateTime.now()) == 1;
+            payload.paperId(), attemptId, payload.taskId(), java.time.LocalDateTime.now()) == 1;
         if (claimed) {
             payload.setAttemptId(attemptId);
         }
@@ -246,27 +251,14 @@ public class PaperExtractionStreamConsumer
         }
 
         List<InterviewQuestionDTO> questions = result.questions();
-        InterviewSessionDTO session = interviewSessionService.createSessionFromQuestions(
-            questions,
-            result.paperTree(),
-            null,
-            result.subjectId(),
-            InterviewDefaults.DIFFICULTY,
-            null,
-            null,
-            paperId,
-            "PAPER"
-        );
-        heartbeat(payload);
-
-        persistenceService.saveExtractionSummaryIfOwned(
-            paperId, payload.attemptId(), result, session.sessionId());
+        String sessionId = persistenceService.finishExtraction(
+            paperId, payload.attemptId(), payload.taskId(), result);
         PaperFlowLog.event("PAPER_EXTRACT_SESSION_CREATED sessionId={}, questions={}, "
                 + "subjectId={}, totalScore={}, warnings={}",
-            session.sessionId(), questions.size(), result.subjectId(), result.totalScore(),
+            sessionId, questions.size(), result.subjectId(), result.totalScore(),
             result.warnings());
         log.info("试卷切题完成并已生成练习: paperId={}, sessionId={}, questions={}",
-            paperId, session.sessionId(), questions.size());
+            paperId, sessionId, questions.size());
     }
 
     private PaperExtractionResult extractStructure(Long paperId, Runnable heartbeat) {
@@ -374,11 +366,6 @@ public class PaperExtractionStreamConsumer
 
     @Override
     protected void markCompleted(PaperExtractPayload payload) {
-        // 条件写入：状态已不是 PROCESSING 时 no-op，防止覆盖他人结果
-        int updated = resumeRepository.completeAnalyzeIfProcessing(
-            payload.paperId(), payload.attemptId(), java.time.LocalDateTime.now());
-        PaperFlowLog.event("PAPER_EXTRACT_COMPLETE paperId={}, attemptId={}, updated={}",
-            payload.paperId(), payload.attemptId(), updated);
     }
 
     @Override
@@ -407,6 +394,7 @@ public class PaperExtractionStreamConsumer
         try {
             Map<String, String> message = new LinkedHashMap<>();
             message.put(AsyncTaskStreamConstants.FIELD_PAPER_ID, paperId.toString());
+            message.put(AsyncTaskStreamConstants.FIELD_TASK_ID, payload.taskId());
             message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(retryCount));
             message.putAll(aiContextMessageFields());
 
@@ -425,8 +413,8 @@ public class PaperExtractionStreamConsumer
                     + "retryCount={}",
                 e, paperId, payload.attemptId(), retryCount);
             // 重投失败标 FAILED，避免停在 PENDING 被恢复调度器反复补投
-            resumeRepository.failAnalyzeIfPending(
-                paperId, "重试入队失败", java.time.LocalDateTime.now());
+            resumeRepository.failAnalyzeTaskIfPending(
+                paperId, payload.taskId(), "重试入队失败", java.time.LocalDateTime.now());
         }
     }
 

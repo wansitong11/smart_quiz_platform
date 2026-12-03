@@ -61,8 +61,9 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.analysisStatus = 'PROCESSING', "
         + "r.analysisAttemptId = :attemptId, r.analysisUpdatedAt = :now "
-        + "WHERE r.id = :id AND r.analysisStatus = 'PENDING'")
+        + "WHERE r.id = :id AND r.analysisStatus = 'PENDING' AND r.analysisTaskId = :taskId")
     int tryMarkAnalyzeProcessing(@Param("id") Long id, @Param("attemptId") String attemptId,
+                                 @Param("taskId") String taskId,
                                  @Param("now") LocalDateTime now);
 
     /** 心跳：仍为 PROCESSING 才推进进展时间 */
@@ -107,6 +108,15 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     int failAnalyzeIfPending(@Param("id") Long id, @Param("error") String error,
                              @Param("now") LocalDateTime now);
 
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.analysisStatus = 'FAILED', r.analysisError = :error, "
+        + "r.analysisUpdatedAt = :now, r.recognitionStatus = CASE "
+        + "WHEN r.recognitionStatus = 'EXTRACTING' THEN 'READY' ELSE r.recognitionStatus END "
+        + "WHERE r.id = :id AND r.analysisStatus = 'PENDING' AND r.analysisTaskId = :taskId")
+    int failAnalyzeTaskIfPending(@Param("id") Long id, @Param("taskId") String taskId,
+                                 @Param("error") String error, @Param("now") LocalDateTime now);
+
     /** PROCESSING → PENDING（重试重置） */
     @Transactional
     @Modifying
@@ -121,7 +131,8 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.analysisUpdatedAt = :now WHERE r.id = :id AND r.analysisStatus = 'PENDING' AND r.analysisUpdatedAt < :threshold "
         + "AND r.resumeText IS NOT NULL AND TRIM(r.resumeText) <> '' "
-        + "AND r.recognitionStatus IN ('NONE','EXTRACTING')")
+        + "AND r.analysisTaskId IS NOT NULL "
+        + "AND r.recognitionStatus IN ('NONE','EXTRACTING','READY')")
     int touchQueuedAnalyzeForRecovery(@Param("id") Long id, @Param("threshold") LocalDateTime threshold, @Param("now") LocalDateTime now);
 
     /** PROCESSING 无进展超阈值 → PENDING */
@@ -130,8 +141,9 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Query("UPDATE PracticePaperEntity r SET r.analysisStatus = 'PENDING', r.analysisAttemptId = null, "
         + "r.analysisUpdatedAt = :now WHERE r.id = :id AND r.analysisStatus = 'PROCESSING' "
         + "AND r.analysisUpdatedAt < :threshold "
+        + "AND r.analysisTaskId IS NOT NULL "
         + "AND r.resumeText IS NOT NULL AND TRIM(r.resumeText) <> '' "
-        + "AND r.recognitionStatus IN ('NONE','EXTRACTING')")
+        + "AND r.recognitionStatus IN ('NONE','EXTRACTING','READY')")
     int resetStaleAnalyzeProcessing(@Param("id") Long id, @Param("threshold") LocalDateTime threshold, @Param("now") LocalDateTime now);
 
     /** 恢复计数 +1 */
@@ -165,8 +177,9 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
      * 未确认识别卷的 analysisStatus 也可能是 PENDING，必须在这里排除。
      */
     @Query("SELECT r FROM PracticePaperEntity r WHERE r.analysisStatus = :status "
+        + "AND r.analysisTaskId IS NOT NULL "
         + "AND r.resumeText IS NOT NULL AND TRIM(r.resumeText) <> '' "
-        + "AND r.recognitionStatus IN ('NONE','EXTRACTING') "
+        + "AND r.recognitionStatus IN ('NONE','EXTRACTING','READY') "
         + "AND r.analysisUpdatedAt < :threshold ORDER BY r.analysisUpdatedAt ASC")
     List<PracticePaperEntity> findStaleExtractableByAnalysisStatus(
                                                 @Param("status") interview.guide.common.model.AsyncTaskStatus status,

@@ -84,7 +84,7 @@ final class RagRetriever {
     return new SearchParams(topkLong, minScoreDefault);
   }
 
-  private String rewriteQuestion(String question, List<Message> history) {
+  String rewriteQuestion(String question, List<Message> history) {
     if (!rewriteEnabled) {
       metrics.recordRewriteFallback("disabled");
       return question;

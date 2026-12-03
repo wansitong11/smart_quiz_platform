@@ -997,6 +997,10 @@ public class KnowledgeBaseQueryService {
             new SearchParams(context.searchParams().topK(), context.searchParams().minScore()), context.rewriteDurationMs());
     }
 
+    private String rewriteQuestion(String question, List<Message> history) {
+        return retriever.rewriteQuestion(question, history);
+    }
+
     private List<Message> sanitizeHistory(List<Message> history) {
         if (history == null || history.isEmpty()) {
             return List.of();

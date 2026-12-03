@@ -69,6 +69,7 @@ public class KnowledgeBaseQueryService {
     private final KnowledgeBaseListService listService;
     private final KnowledgeBaseCountService countService;
     private final RagPromptRenderer prompts;
+    private final RagRetriever retriever;
     private final boolean rewriteEnabled;
     private final boolean mergeOriginalQuery;
     private final int shortQueryLength;
@@ -218,6 +219,7 @@ public class KnowledgeBaseQueryService {
         this.queryProperties = queryProperties;
         this.evidenceReviewService = evidenceReviewService;
         this.prompts = new RagPromptRenderer(queryProperties, resourceLoader);
+        this.retriever = new RagRetriever(queryProperties);
         this.rewriteEnabled = queryProperties.getRewrite().isEnabled();
         this.mergeOriginalQuery = queryProperties.getSearch().isMergeOriginalQuery();
         this.shortQueryLength = queryProperties.getSearch().getShortQueryLength();
@@ -1288,30 +1290,11 @@ public class KnowledgeBaseQueryService {
     }
 
     List<Document> filterRelevantCandidates(List<Document> candidates) {
-      if (candidates == null || candidates.isEmpty()) {
-        return List.of();
-      }
-      if (!relevanceEnabled) {
-        return candidates;
-      }
-      List<Document> valid = candidates.stream()
-          .filter(KnowledgeBaseQueryService::hasValidRelevanceScore)
-          .sorted(KnowledgeBaseQueryService::scoreDescendingNullsLast)
-          .toList();
-      Double topScore = valid.isEmpty() ? null : valid.getFirst().getScore();
-      Double effectiveMinScore = topScore == null ? null
-          : Math.max(relevanceMinScore, topScore - relevanceMaxScoreDrop);
-      List<Document> passed = effectiveMinScore == null ? List.of() : valid.stream()
-          .filter(document -> document.getScore() >= effectiveMinScore).toList();
-      log.info("RAG 相关性筛选: enabled=true, candidates={}, invalidScores={}, topScore={}, "
-              + "effectiveMinScore={}, passed={}, rejected={}",
-          candidates.size(), candidates.size() - valid.size(), topScore, effectiveMinScore,
-          passed.size(), candidates.size() - passed.size());
-      return passed;
+      return retriever.filterRelevantCandidates(candidates);
     }
 
     List<Document> selectCandidateDocuments(List<Document> candidates, int topK) {
-      return balanceByKnowledgeBase(filterRelevantCandidates(candidates), topK);
+      return retriever.selectCandidateDocuments(candidates, topK);
     }
 
     /**
@@ -1325,44 +1308,7 @@ public class KnowledgeBaseQueryService {
      * </p>
      */
     List<Document> balanceByKnowledgeBase(List<Document> candidates, int topK) {
-        if (candidates == null || candidates.isEmpty() || candidates.size() <= topK) {
-            return candidates == null ? List.of() : candidates;
-        }
-
-        Map<Long, List<Document>> byKnowledgeBase = new LinkedHashMap<>();
-        for (Document doc : candidates) {
-            Long kbId = knowledgeBaseIdOf(doc);
-            if (kbId != null) {
-                byKnowledgeBase.computeIfAbsent(kbId, key -> new ArrayList<>()).add(doc);
-            }
-        }
-        // 单库（或拿不到来源）：不做均衡，直接取 topK
-        if (byKnowledgeBase.size() <= 1) {
-            return candidates.stream().limit(topK).toList();
-        }
-
-        List<Document> picked = new ArrayList<>();
-        Set<String> pickedIds = new LinkedHashSet<>();
-        for (List<Document> docs : byKnowledgeBase.values()) {
-            for (int i = 0; i < Math.min(perKbQuota, docs.size()) && picked.size() < topK; i++) {
-                Document doc = docs.get(i);
-                if (pickedIds.add(doc.getId())) {
-                    picked.add(doc);
-                }
-            }
-        }
-        for (Document doc : candidates) {
-            if (picked.size() >= topK) {
-                break;
-            }
-            if (pickedIds.add(doc.getId())) {
-                picked.add(doc);
-            }
-        }
-        return picked.stream()
-            .sorted(KnowledgeBaseQueryService::scoreDescendingNullsLast)
-            .limit(topK)
-            .toList();
+        return retriever.balanceByKnowledgeBase(candidates, topK);
     }
 
     /**

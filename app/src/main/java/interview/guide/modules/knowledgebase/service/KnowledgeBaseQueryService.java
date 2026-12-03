@@ -579,88 +579,15 @@ public class KnowledgeBaseQueryService {
             String systemPrompt = prompts.agentSystem() + citationInstruction(evidence);
             String userPrompt = prompts.agentUser(context, normalized);
 
-            ChatClient chatClient = toolsEnabled
-                ? llmProviderRegistry.getAgentChatClient(llmProvider)
-                : getChatClient();
-            ChatClient.ChatClientRequestSpec spec = chatClient.prompt()
-                .system(systemPrompt)
-                .user(userPrompt);
-            // 对话上下文由 MessageChatMemoryAdvisor 统一注入（ChatMemory），不再手工塞 messages
-            if (sessionId != null) {
-                spec = spec.advisors(advisors -> advisors.param(
-                    ChatMemory.CONVERSATION_ID, String.valueOf(sessionId)));
-            }
-            if (toolsEnabled) {
-                Map<String, Object> toolContext = new HashMap<>();
-                toolContext.put(RagToolContextKeys.SESSION_ID, sessionId == null ? 0L : sessionId);
-                toolContext.put(RagToolContextKeys.SCOPE, scope);
-                toolContext.put(RagToolContextKeys.COLLECTOR, collector);
-                if (evidence != null) toolContext.put(RagToolContextKeys.EVIDENCE_SESSION, evidence);
-                spec = spec.tools(knowledgeSearchTool, conversationHistoryTool)
-                    .toolContext(toolContext);
-            }
-
-            Flux<String> responseFlux = spec.stream().content();
-            log.info("开始工具化问答: scope={}, sessionId={}, toolsEnabled={}, 预检索片段={}",
-                scope.kind(), sessionId, toolsEnabled, relevantDocs.size());
-
-            long generationStart = System.nanoTime();
-            StringBuilder collectedAnswer = new StringBuilder();
-            AtomicBoolean hardFailed = new AtomicBoolean(false);
-            // lambda 需要 effectively final：把预检索结果固定下来
-            // 降级用的普通提示词：保留「对话类问题依据对话记录回答」的例外，但不含工具契约
-            String fallbackSystemPrompt = prompts.fallbackSystem() + citationInstruction(evidence);
-
-            Flux<String> answerStream = normalizeStreamOutput(responseFlux)
-                .handle((String chunk, SynchronousSink<String> sink) -> {
-                    if (evidence != null && evidence.failed()) sink.error(RagEvidenceSession.failure("PROVIDER：工具复核失败"));
-                    else sink.next(chunk);
-                })
-                .doOnNext(collectedAnswer::append)
-                .doOnComplete(() -> {
-                    if (evidence != null && evidence.failed()) throw RagEvidenceSession.failure("PROVIDER：工具复核失败");
-                    boolean rejected = collectedAnswer.isEmpty()
-                        || NO_RESULT_RESPONSE.equals(collectedAnswer.toString());
-                    settle(collector, rejected);
-                    String result = rejected ? "reject" : "success";
-                    ragMetrics.recordRequest("stream", result);
-                    if (rejected) {
-                        ragMetrics.recordRefusal("no_hit");
-                    }
-                    ragMetrics.recordStageDuration("generate", result, System.nanoTime() - generationStart);
-                    ragMetrics.recordStageDuration("total", result, System.nanoTime() - totalStart);
-                    log.info("工具化问答完成: sessionId={}, outcome={}, 工具调用={}",
-                        sessionId, collector.outcome(), collector.toolCalls().size());
-                })
-                .onErrorResume(e -> {
-                    if (evidence != null && (evidence.failed() || !collectedAnswer.isEmpty())) {
-                        hardFailed.set(true);
-                        settle(collector, true, RagQueryTraceEntity.OUTCOME_TOOL_ERROR);
-                        return Flux.just(evidence.failed()
-                            ? "\n\n【中断】资料相关性复核失败，本轮未展示出处，请稍后重试。" : describeFailure(e));
-                    }
-                    // 部分 OpenAI 兼容厂商（如 DashScope）的流式工具调用分片会让 Spring AI 的
-                    // ChunkMerger 抛错——此时降级为「不带工具的流式生成」，上下文里已经有
-                    // 预检索片段与对话记录，用户体验与旧链路一致。
-                    log.warn("工具化问答流式失败，降级为无工具生成: sessionId={}, error={}", sessionId,
-                        ErrorLogSanitizer.summarize(e), ErrorLogSanitizer.forLogging(e));
-                    return streamWithoutTools(fallbackSystemPrompt, userPrompt, sessionId,
-                        collector, totalStart)
-                        .doOnNext(collectedAnswer::append)
-                        .onErrorResume(retryError -> {
-                            hardFailed.set(true);
-                            log.error("无工具降级生成同样失败: sessionId={}, error={}", sessionId,
-                                ErrorLogSanitizer.summarize(retryError),
-                                ErrorLogSanitizer.forLogging(retryError));
-                            // 这是服务不可用，不是「资料里查不到」，轨迹要区分开
-                            settle(collector, true, RagQueryTraceEntity.OUTCOME_TOOL_ERROR);
-                            ragMetrics.recordRequest("stream", "error");
-                            ragMetrics.recordStageDuration("total", "error", System.nanoTime() - totalStart);
-                            // 尽量给出真实原因（额度不足 / 密钥无效 / 网络不通），
-                            // 而不是笼统的"服务不可用"，否则用户会误以为是网络问题
-                            return Flux.just(describeFailure(retryError));
-                        });
-                });
+            var request = new AnswerRequest(scope, sessionId, llmProvider, systemPrompt, userPrompt,
+                () -> prompts.fallbackSystem() + citationInstruction(evidence), collector, evidence,
+                sourcesConsumer, appendSourcesToAnswer);
+            var generation = answerService.streamAnswer(request, toolsEnabled, relevantDocs.size(), totalStart,
+                llmProviderRegistry, settlement, ragMetrics, knowledgeSearchTool, conversationHistoryTool,
+                this::describeFailure);
+            Flux<String> answerStream = generation.answer();
+            StringBuilder collectedAnswer = generation.collected();
+            AtomicBoolean hardFailed = generation.hardFailed();
 
             // 出处必须等回答结束再算：工具是在流式过程中被调用的，
             // 只有在那一刻才知道模型额外检索到了哪些资料。

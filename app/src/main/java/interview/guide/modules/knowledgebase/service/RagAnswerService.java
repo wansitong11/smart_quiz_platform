@@ -1,15 +1,23 @@
 package interview.guide.modules.knowledgebase.service;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.function.Function;
 import interview.guide.common.ai.LlmProviderRegistry;
+import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.knowledgebase.metrics.RagMetrics;
 import interview.guide.modules.knowledgebase.model.RagQueryTraceEntity;
+import interview.guide.modules.knowledgebase.service.tool.RagToolContextKeys;
+import interview.guide.modules.knowledgebase.service.tool.RagKnowledgeSearchTool;
+import interview.guide.modules.knowledgebase.service.tool.RagConversationHistoryTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.memory.ChatMemory;
 import reactor.core.Disposable;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.SynchronousSink;
 
 final class RagAnswerService {
   private static final Logger log = LoggerFactory.getLogger(KnowledgeBaseQueryService.class);
@@ -18,6 +26,70 @@ final class RagAnswerService {
 
   RagAnswerService(String noResultResponse) {
     this.noResultResponse = noResultResponse;
+  }
+
+  record Generation(Flux<String> answer, StringBuilder collected, AtomicBoolean hardFailed) {}
+
+  Generation streamAnswer(AnswerRequest request, boolean toolsEnabled, int preHits, long totalStart,
+      LlmProviderRegistry registry, RagQuerySettlement settlement, RagMetrics metrics,
+      RagKnowledgeSearchTool searchTool, RagConversationHistoryTool historyTool,
+      Function<Throwable, String> describeFailure) {
+    ChatClient client = toolsEnabled ? registry.getAgentChatClient(request.provider()) : registry.getPlainChatClient();
+    ChatClient.ChatClientRequestSpec spec = client.prompt().system(request.systemPrompt()).user(request.userPrompt());
+    if (request.sessionId() != null) {
+      spec = spec.advisors(advisors -> advisors.param(ChatMemory.CONVERSATION_ID, String.valueOf(request.sessionId())));
+    }
+    if (toolsEnabled) {
+      Map<String, Object> context = new HashMap<>();
+      context.put(RagToolContextKeys.SESSION_ID, request.sessionId() == null ? 0L : request.sessionId());
+      context.put(RagToolContextKeys.SCOPE, request.scope());
+      context.put(RagToolContextKeys.COLLECTOR, request.collector());
+      if (request.evidence() != null) context.put(RagToolContextKeys.EVIDENCE_SESSION, request.evidence());
+      spec = spec.tools(searchTool, historyTool).toolContext(context);
+    }
+    Flux<String> response = spec.stream().content();
+    log.info("开始工具化问答: scope={}, sessionId={}, toolsEnabled={}, 预检索片段={}",
+        request.scope().kind(), request.sessionId(), toolsEnabled, preHits);
+    long generationStart = System.nanoTime();
+    StringBuilder collected = new StringBuilder();
+    AtomicBoolean hardFailed = new AtomicBoolean(false);
+    String fallbackSystemPrompt = request.fallbackSystemPrompt().get();
+    Flux<String> answer = normalizeStreamOutput(response).handle((String chunk, SynchronousSink<String> sink) -> {
+      if (request.evidence() != null && request.evidence().failed()) sink.error(RagEvidenceSession.failure("PROVIDER：工具复核失败"));
+      else sink.next(chunk);
+    }).doOnNext(collected::append).doOnComplete(() -> {
+      if (request.evidence() != null && request.evidence().failed()) throw RagEvidenceSession.failure("PROVIDER：工具复核失败");
+      boolean rejected = collected.isEmpty() || noResultResponse.equals(collected.toString());
+      settlement.settle(request.collector(), rejected);
+      String result = rejected ? "reject" : "success";
+      metrics.recordRequest("stream", result);
+      if (rejected) metrics.recordRefusal("no_hit");
+      metrics.recordStageDuration("generate", result, System.nanoTime() - generationStart);
+      metrics.recordStageDuration("total", result, System.nanoTime() - totalStart);
+      log.info("工具化问答完成: sessionId={}, outcome={}, 工具调用={}",
+          request.sessionId(), request.collector().outcome(), request.collector().toolCalls().size());
+    }).onErrorResume(error -> {
+      if (request.evidence() != null && (request.evidence().failed() || !collected.isEmpty())) {
+        hardFailed.set(true);
+        settlement.settle(request.collector(), true, RagQueryTraceEntity.OUTCOME_TOOL_ERROR);
+        return Flux.just(request.evidence().failed()
+            ? "\n\n【中断】资料相关性复核失败，本轮未展示出处，请稍后重试。" : describeFailure.apply(error));
+      }
+      log.warn("工具化问答流式失败，降级为无工具生成: sessionId={}, error={}", request.sessionId(),
+          ErrorLogSanitizer.summarize(error), ErrorLogSanitizer.forLogging(error));
+      return streamWithoutTools(fallbackSystemPrompt, request.userPrompt(), request.sessionId(),
+          request.collector(), totalStart, registry, settlement, metrics).doOnNext(collected::append)
+          .onErrorResume(retryError -> {
+            hardFailed.set(true);
+            log.error("无工具降级生成同样失败: sessionId={}, error={}", request.sessionId(),
+                ErrorLogSanitizer.summarize(retryError), ErrorLogSanitizer.forLogging(retryError));
+            settlement.settle(request.collector(), true, RagQueryTraceEntity.OUTCOME_TOOL_ERROR);
+            metrics.recordRequest("stream", "error");
+            metrics.recordStageDuration("total", "error", System.nanoTime() - totalStart);
+            return Flux.just(describeFailure.apply(retryError));
+          });
+    });
+    return new Generation(answer, collected, hardFailed);
   }
 
   Flux<String> streamWithoutTools(String systemPrompt, String userPrompt, Long sessionId,

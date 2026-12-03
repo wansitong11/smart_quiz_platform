@@ -3,11 +3,13 @@ package interview.guide.modules.knowledgebase.service;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.List;
 import java.util.function.Function;
 import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.knowledgebase.metrics.RagMetrics;
 import interview.guide.modules.knowledgebase.model.RagQueryTraceEntity;
+import interview.guide.modules.knowledgebase.model.RagStreamEvent;
 import interview.guide.modules.knowledgebase.service.tool.RagToolContextKeys;
 import interview.guide.modules.knowledgebase.service.tool.RagKnowledgeSearchTool;
 import interview.guide.modules.knowledgebase.service.tool.RagConversationHistoryTool;
@@ -29,6 +31,39 @@ final class RagAnswerService {
   }
 
   record Generation(Flux<String> answer, StringBuilder collected, AtomicBoolean hardFailed) {}
+
+  Flux<String> appendSources(AnswerRequest request, Generation generation, boolean citeSources,
+      RagEvidenceService evidenceService) {
+    return generation.answer().concatWith(Flux.defer(() -> {
+      if (generation.hardFailed().get() || request.evidence() != null && request.evidence().failed()
+          || generation.collected().isEmpty() || noResultResponse.equals(generation.collected().toString())) {
+        return Flux.empty();
+      }
+      boolean onlyHistoryTool = !request.collector().toolCalls().isEmpty()
+          && request.collector().toolCalls().stream()
+              .allMatch(call -> "get_conversation_history".equals(call.name()));
+      if (onlyHistoryTool) return Flux.empty();
+      if (request.evidence() != null) {
+        if (!citeSources) return Flux.empty();
+        evidenceService.authorize(request.scope(), request.evidence());
+        var cited = request.evidence().citations(generation.collected().toString());
+        if (request.sourcesConsumer() != null && !cited.sources().isEmpty()) {
+          request.sourcesConsumer().accept(cited.sources());
+        }
+        String suffix = cited.warning()
+            + (request.appendSourcesToAnswer() ? evidenceService.renderSourcesBlock(cited.sources()) : "");
+        return suffix.isBlank() ? Flux.empty() : Flux.just(suffix);
+      }
+      Map<Long, Integer> counts = request.collector().directHitCounts();
+      Map<Long, String> names = evidenceService.knowledgeBaseNames(List.copyOf(counts.keySet()));
+      List<RagStreamEvent.Source> sources = !citeSources ? List.of()
+          : counts.entrySet().stream().map(entry -> new RagStreamEvent.Source(
+              entry.getKey(), names.getOrDefault(entry.getKey(), "未知资料"), entry.getValue())).toList();
+      if (request.sourcesConsumer() != null) request.sourcesConsumer().accept(sources);
+      if (!request.appendSourcesToAnswer() || sources.isEmpty()) return Flux.empty();
+      return Flux.just(evidenceService.renderSourcesBlock(sources));
+    }));
+  }
 
   Generation streamAnswer(AnswerRequest request, boolean toolsEnabled, int preHits, long totalStart,
       LlmProviderRegistry registry, RagQuerySettlement settlement, RagMetrics metrics,

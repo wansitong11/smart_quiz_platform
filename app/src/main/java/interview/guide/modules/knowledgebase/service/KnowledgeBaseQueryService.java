@@ -585,45 +585,7 @@ public class KnowledgeBaseQueryService {
             var generation = answerService.streamAnswer(request, toolsEnabled, relevantDocs.size(), totalStart,
                 llmProviderRegistry, settlement, ragMetrics, knowledgeSearchTool, conversationHistoryTool,
                 this::describeFailure);
-            Flux<String> answerStream = generation.answer();
-            StringBuilder collectedAnswer = generation.collected();
-            AtomicBoolean hardFailed = generation.hardFailed();
-
-            // 出处必须等回答结束再算：工具是在流式过程中被调用的，
-            // 只有在那一刻才知道模型额外检索到了哪些资料。
-            return answerStream.concatWith(Flux.defer(() -> {
-                if (hardFailed.get() || evidence != null && evidence.failed() || collectedAnswer.isEmpty()
-                    || NO_RESULT_RESPONSE.equals(collectedAnswer.toString())) {
-                    return Flux.empty();
-                }
-                // 只用了「查对话记录」的工具时，预检索片段与本次回答无关，不标出处
-                boolean onlyHistoryTool = !collector.toolCalls().isEmpty()
-                    && collector.toolCalls().stream()
-                        .allMatch(call -> "get_conversation_history".equals(call.name()));
-                if (onlyHistoryTool) {
-                    return Flux.empty();
-                }
-                if (evidence != null) {
-                    if (!citeSources) return Flux.empty();
-                    authorizeScope(scope, evidence);
-                    var cited = evidence.citations(collectedAnswer.toString());
-                    if (sourcesConsumer != null && !cited.sources().isEmpty()) sourcesConsumer.accept(cited.sources());
-                    String suffix = cited.warning() + (appendSourcesToAnswer ? renderSourcesBlock(cited.sources()) : "");
-                    return suffix.isBlank() ? Flux.empty() : Flux.just(suffix);
-                }
-                Map<Long, Integer> counts = collector.directHitCounts();
-                Map<Long, String> names = knowledgeBaseNames(List.copyOf(counts.keySet()));
-                List<RagStreamEvent.Source> sources = !citeSources ? List.of()
-                    : counts.entrySet().stream().map(entry -> new RagStreamEvent.Source(
-                        entry.getKey(), names.getOrDefault(entry.getKey(), "未知资料"), entry.getValue())).toList();
-                if (sourcesConsumer != null) {
-                    sourcesConsumer.accept(sources);
-                }
-                if (!appendSourcesToAnswer || sources.isEmpty()) {
-                    return Flux.empty();
-                }
-                return Flux.just(renderSourcesBlock(sources));
-            }));
+            return answerService.appendSources(request, generation, citeSources, evidenceService);
         } catch (Exception e) {
             log.error("工具化问答启动失败: sessionId={}, error={}", sessionId,
                 ErrorLogSanitizer.summarize(e), ErrorLogSanitizer.forLogging(e));

@@ -1,5 +1,8 @@
 package interview.guide.modules.resume.mapper;
 
+import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
 import interview.guide.modules.practice.model.PracticePaperEntity;
@@ -17,6 +20,15 @@ import java.util.List;
  */
 @Mapper(componentModel = "spring", unmappedTargetPolicy = ReportingPolicy.IGNORE)
 public interface ResumeMapper {
+
+    default List<InterviewHistoryItemDTO> toInterviewHistoryList(List<PracticeSessionEntity> sessions) {
+        return sessions.stream().map(session -> new InterviewHistoryItemDTO(
+            session.getId(), session.getSessionId(), session.getTotalQuestions(),
+            session.getStatus().toString(),
+            session.getEvaluateStatus() != null ? session.getEvaluateStatus().name() : null,
+            session.getEvaluateError(), session.getOverallScore(), session.getSourceType(),
+            session.getCreatedAt(), session.getCompletedAt())).toList();
+    }
 
     // ========== ResumeListItemDTO 映射 ==========
 

@@ -3,7 +3,6 @@ package interview.guide.modules.resume.service;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.export.PdfExportService;
-import interview.guide.modules.interview.mapper.InterviewMapper;
 import interview.guide.modules.resume.mapper.ResumeMapper;
 import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
@@ -36,7 +35,6 @@ public class ResumeHistoryService {
     private final PdfExportService pdfExportService;
     private final ObjectMapper objectMapper;
     private final ResumeMapper resumeMapper;
-    private final InterviewMapper interviewMapper;
 
     /**
      * 获取所有简历列表
@@ -92,8 +90,7 @@ public class ResumeHistoryService {
             .map(resumePersistenceService::toAnalysisHistoryDTO)
             .toList();
 
-        // 使用 InterviewMapper 转换面试历史
-        List<InterviewHistoryItemDTO> interviewHistory = interviewMapper.toInterviewHistoryList(
+        List<InterviewHistoryItemDTO> interviewHistory = resumeMapper.toInterviewHistoryList(
             interviewPersistenceService.findByResumeId(id)
         );
 

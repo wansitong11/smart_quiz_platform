@@ -11,6 +11,7 @@ import interview.guide.modules.resume.model.PaperPageEntity;
 import interview.guide.modules.resume.repository.PaperPageRepository;
 import interview.guide.modules.resume.service.PageImageNormalizer;
 import interview.guide.modules.resume.service.PaperAssetService;
+import interview.guide.modules.resume.service.PaperAssetAdapter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -59,10 +60,8 @@ class VisualQuestionEvaluationServiceTest {
     service = new VisualQuestionEvaluationService(
         providerRegistry,
         structuredOutputInvoker,
-        assetService,
-        pageRepository,
+        new PaperAssetAdapter(assetService, pageRepository, imageNormalizer),
         storageService,
-        imageNormalizer,
         new DefaultResourceLoader()
     );
   }

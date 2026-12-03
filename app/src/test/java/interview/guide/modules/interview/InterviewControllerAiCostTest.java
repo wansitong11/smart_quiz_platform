@@ -13,7 +13,6 @@ import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.InterviewSessionService;
-import interview.guide.modules.resume.service.PaperAttemptService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -45,8 +44,6 @@ class InterviewControllerAiCostTest {
   @Mock
   private InterviewPersistenceService persistenceService;
   @Mock
-  private PaperAttemptService paperAttemptService;
-  @Mock
   private AiCostControl aiCostControl;
 
   private InterviewController controller;
@@ -54,7 +51,7 @@ class InterviewControllerAiCostTest {
   @BeforeEach
   void setUp() {
     controller = new InterviewController(
-        sessionService, historyService, persistenceService, paperAttemptService, aiCostControl);
+        sessionService, historyService, persistenceService, aiCostControl);
     AiCallContextHolder.set(new AiCallContext(
         7L, AiFeature.ANSWER_EVALUATE, "submit", "request-1", "operation-1", "SYNC"));
   }
@@ -116,25 +113,6 @@ class InterviewControllerAiCostTest {
         eq("operation-1"), eq(7L), eq(AiFeature.ANSWER_EVALUATE), estimate.capture());
     assertThat(estimate.getValue().questionCount()).isEqualTo(2L);
     verify(aiCostControl, never()).finalize(any());
-  }
-
-  @Test
-  @DisplayName("再练一遍入口先预占，无模型调用时立即释放")
-  void shouldReserveAndFinalizeStartAttempt() {
-    InterviewSessionDTO session = new InterviewSessionDTO(
-        "session-1", "", 0, 0, List.of(),
-        InterviewSessionDTO.SessionStatus.CREATED,
-        null, null, null, null);
-    when(paperAttemptService.startAttemptFromSession("session-1")).thenReturn(session);
-
-    controller.startAttempt("session-1");
-
-    verify(aiCostControl).reserveOrThrow(
-        eq("operation-1"),
-        eq(7L),
-        eq(AiFeature.PAPER_EXTRACTION),
-        any(AiCostEstimateInput.class));
-    verify(aiCostControl).finalize("operation-1");
   }
 
   private void assertEvaluationAnnotation(Method method, String operation) {

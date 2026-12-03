@@ -20,7 +20,6 @@ import interview.guide.modules.practice.model.SubmitAnswerResponse;
 import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.InterviewSessionService;
-import interview.guide.modules.resume.service.PaperAttemptService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -56,7 +55,6 @@ public class InterviewController {
     private final InterviewSessionService sessionService;
     private final InterviewHistoryService historyService;
     private final InterviewPersistenceService persistenceService;
-    private final PaperAttemptService paperAttemptService;
     private final AiCostControl aiCostControl;
     
     /**
@@ -177,29 +175,6 @@ public class InterviewController {
         }
     }
 
-    /**
-     * 从这次试卷练习再开一次作答（报告页「再练一遍」）。
-     * <p>
-     * 上一次没交卷就返回那一次；已经交卷则基于同一份切题结果新开一次，
-     * 作答完成后会新增一条练习记录。
-     * </p>
-     */
-    @PostMapping("/api/interview/sessions/{sessionId}/attempts")
-    @AiCost(feature = AiFeature.PAPER_EXTRACTION, operation = "startAttemptFromSession")
-    public Result<InterviewSessionDTO> startAttempt(@PathVariable String sessionId) {
-        log.info("再练一遍: 会话{}", sessionId);
-        AiCallContext context = AiCallContextHolder.get();
-        aiCostControl.reserveOrThrow(
-            context == null ? null : context.operationId(),
-            context == null ? null : context.userId(),
-            AiFeature.PAPER_EXTRACTION,
-            new AiCostEstimateInput(1L, null, null, null, null));
-        try {
-            return Result.success(paperAttemptService.startAttemptFromSession(sessionId));
-        } finally {
-            finalizeOperation(context);
-        }
-    }
     
     /**
      * 查找未完成的面试会话
@@ -258,11 +233,6 @@ public class InterviewController {
         }
     }
 
-    private void finalizeOperation(AiCallContext context) {
-        if (context != null && context.operationId() != null) {
-            aiCostControl.finalize(context.operationId());
-        }
-    }
     
     /**
      * 获取面试会话详情

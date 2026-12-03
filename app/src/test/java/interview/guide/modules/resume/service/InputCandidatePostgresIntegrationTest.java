@@ -17,7 +17,6 @@ import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
 import software.amazon.awssdk.services.s3.S3Client;
-import software.amazon.awssdk.services.s3.model.CreateBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import java.net.URI;
 
@@ -66,7 +65,6 @@ class InputCandidatePostgresIntegrationTest {
         .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(
             System.getenv("APP_STORAGE_ACCESS_KEY"), System.getenv("APP_STORAGE_SECRET_KEY"))))
         .build()) {
-      s3.createBucket(CreateBucketRequest.builder().bucket("smart-quiz-it").build());
       s3.headBucket(HeadBucketRequest.builder().bucket("smart-quiz-it").build());
     }
   }

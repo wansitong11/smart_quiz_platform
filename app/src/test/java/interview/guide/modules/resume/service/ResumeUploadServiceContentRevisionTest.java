@@ -1,6 +1,7 @@
 package interview.guide.modules.resume.service;
 
 import interview.guide.common.config.AppConfigProperties;
+import interview.guide.common.exception.BusinessException;
 import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.infrastructure.file.FileStorageService;
 import interview.guide.infrastructure.file.FileValidationService;
@@ -17,12 +18,14 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.LocalDateTime;
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.never;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("重新分析内容版本")
@@ -57,7 +60,7 @@ class ResumeUploadServiceContentRevisionTest {
     Long paperId = 7L;
     PracticePaperEntity paper = new PracticePaperEntity();
     paper.setId(paperId);
-    when(ownerScope.effectiveOwnerId()).thenReturn(1L);
+    when(ownerScope.currentUserId()).thenReturn(1L);
     when(resumeRepository.findByIdScoped(paperId, 1L)).thenReturn(Optional.of(paper));
     when(paperExtractionProducer.sendExtractTask(eq(paperId), any())).thenReturn(true);
     doAnswer(invocation -> {
@@ -78,6 +81,18 @@ class ResumeUploadServiceContentRevisionTest {
     verify(resumeRepository).incrementContentRevision(eq(paperId), any(LocalDateTime.class));
     verify(paperExtractionProducer).sendExtractTask(eq(paperId), any());
     verify(resumeRepository).resetAnalysisRecoveryCount(anyLong());
+  }
+
+  @Test
+  @DisplayName("管理员全局读取范围不能用于重分析他人的试卷")
+  void reanalyzeRequiresCurrentOwnerBeforeChangingSessions() {
+    when(ownerScope.currentUserId()).thenReturn(1L);
+    when(resumeRepository.findByIdScoped(7L, 1L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service().reanalyze(7L))
+        .isInstanceOf(BusinessException.class);
+    verify(paperContentGuard, never()).prepareForContentChange(anyLong());
+    verify(resumeRepository, never()).save(any());
   }
 
   private ResumeUploadService service() {

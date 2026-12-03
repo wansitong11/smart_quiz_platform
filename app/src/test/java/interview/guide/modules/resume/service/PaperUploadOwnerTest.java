@@ -57,4 +57,15 @@ class PaperUploadOwnerTest {
     assertThatThrownBy(() -> service.upload(List.of())).isInstanceOf(BusinessException.class);
     verify(papers, never()).save(any());
   }
+
+  @Test
+  @DisplayName("管理员全局读取范围不能用于编辑他人的试卷")
+  void rejectsEditingAnotherOwnersPaper() {
+    when(ownerScope.currentUserId()).thenReturn(42L);
+    when(papers.findByIdScoped(10L, 42L)).thenReturn(Optional.empty());
+
+    assertThatThrownBy(() -> service.updatePageText(10L, 1, "text"))
+        .isInstanceOf(BusinessException.class);
+    verify(ownerScope, never()).effectiveOwnerId();
+  }
 }

@@ -1364,6 +1364,7 @@ public class PaperRecognitionService {
   }
 
   public void updatePageText(Long paperId, int pageNo, String text) {
+    requirePaperForWrite(paperId);
     paperContentGuard.withPaperLock(paperId, () -> {
       paperContentGuard.assertNoActiveAttempt(paperId);
       PracticePaperEntity paper = requirePaper(paperId);
@@ -1393,6 +1394,7 @@ public class PaperRecognitionService {
    * @param forceVision true 表示即使有文字层也强制用识图重做
    */
   public void retryPage(Long paperId, int pageNo, boolean forceVision) {
+    requirePaperForWrite(paperId);
     paperContentGuard.withPaperLock(paperId, () -> {
       paperContentGuard.assertNoActiveAttempt(paperId);
       PracticePaperEntity paper = requirePaper(paperId);
@@ -1431,6 +1433,7 @@ public class PaperRecognitionService {
   }
 
   public void deletePage(Long paperId, int pageNo) {
+    requirePaperForWrite(paperId);
     paperContentGuard.withPaperLock(paperId, () -> {
       paperContentGuard.assertNoActiveAttempt(paperId);
       PracticePaperEntity paper = requirePaper(paperId);
@@ -1546,6 +1549,7 @@ public class PaperRecognitionService {
   }
 
   public boolean confirm(Long paperId, boolean ignoreFailed, boolean force) {
+    requirePaperForWrite(paperId);
     return paperContentGuard.withPaperLock(
         paperId, () -> confirmLocked(paperId, ignoreFailed, force));
   }
@@ -1635,6 +1639,7 @@ public class PaperRecognitionService {
    * 整份重识别：只重跑失败页，或把每一页都重新排队。
    */
   public void retryRecognition(Long paperId, boolean allPages) {
+    requirePaperForWrite(paperId);
     paperContentGuard.withPaperLock(
         paperId, () -> retryRecognitionLocked(paperId, allPages));
   }
@@ -1772,6 +1777,15 @@ public class PaperRecognitionService {
   private PracticePaperEntity requirePaper(Long paperId) {
     return resumeRepository.findByIdScoped(paperId, ownerScope.effectiveOwnerId())
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "试卷不存在或无权访问"));
+  }
+
+  private PracticePaperEntity requirePaperForWrite(Long paperId) {
+    Long ownerId = ownerScope.currentUserId();
+    if (ownerId == null) {
+      throw new BusinessException(ErrorCode.NOT_FOUND);
+    }
+    return resumeRepository.findByIdScoped(paperId, ownerId)
+        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
   }
 
   private PaperPageEntity requirePage(Long paperId, int pageNo) {

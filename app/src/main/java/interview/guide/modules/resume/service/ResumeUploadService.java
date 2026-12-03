@@ -258,14 +258,18 @@ public class ResumeUploadService {
      * @param resumeId 简历ID
      */
     public void reanalyze(Long resumeId) {
-        paperContentGuard.withPaperLock(resumeId, () -> reanalyzeLocked(resumeId));
+        Long ownerId = ownerScope.currentUserId();
+        if (ownerId == null || resumeRepository.findByIdScoped(resumeId, ownerId).isEmpty()) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        paperContentGuard.withPaperLock(resumeId, () -> reanalyzeLocked(resumeId, ownerId));
     }
 
-    private void reanalyzeLocked(Long resumeId) {
+    private void reanalyzeLocked(Long resumeId, Long ownerId) {
         paperContentGuard.prepareForContentChange(resumeId);
         // 归属校验：别人的试卷既不能重切、也不能触发重新投递
         PracticePaperEntity paper = resumeRepository
-            .findByIdScoped(resumeId, ownerScope.effectiveOwnerId())
+            .findByIdScoped(resumeId, ownerId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "试卷不存在或无权访问"));
 
         if (paper.getInputStatus() == AsyncTaskStatus.FAILED) {
@@ -283,7 +287,7 @@ public class ResumeUploadService {
         String taskId = java.util.UUID.randomUUID().toString();
         transactionalExecutor.run(() -> {
             PracticePaperEntity resume = resumeRepository
-                .findByIdScoped(resumeId, ownerScope.effectiveOwnerId())
+                .findByIdScoped(resumeId, ownerId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "试卷不存在或无权访问"));
             resume.setAnalysisStatus(AsyncTaskStatus.PENDING);
             resume.setAnalysisError(null);

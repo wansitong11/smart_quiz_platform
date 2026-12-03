@@ -731,36 +731,8 @@ public class KnowledgeBaseQueryService {
     private Flux<String> streamWithoutTools(String systemPrompt, String userPrompt,
                                             Long sessionId,
                                             RagQueryTraceCollector collector, long totalStart) {
-        collector.markIntent(RagQueryTraceEntity.INTENT_FALLBACK);
-
-        // 仍用 agent 客户端（保留 ChatMemory 注入），只是这一轮不挂工具
-        ChatClient.ChatClientRequestSpec spec = llmProviderRegistry
-            .getAgentChatClient(null).prompt()
-            .system(systemPrompt)
-            .user(userPrompt);
-        if (sessionId != null) {
-            spec = spec.advisors(advisors -> advisors.param(
-                ChatMemory.CONVERSATION_ID, String.valueOf(sessionId)));
-        }
-
-        StringBuilder collected = new StringBuilder();
-        long generationStart = System.nanoTime();
-        return normalizeStreamOutput(spec.stream().content())
-            .doOnNext(collected::append)
-            .doOnComplete(() -> {
-                boolean rejected = collected.isEmpty()
-                    || NO_RESULT_RESPONSE.equals(collected.toString());
-                settle(collector, rejected);
-                String result = rejected ? "reject" : "success";
-                ragMetrics.recordRequest("stream", result);
-                if (rejected) {
-                    ragMetrics.recordRefusal("no_hit");
-                }
-                ragMetrics.recordStageDuration("generate", result, System.nanoTime() - generationStart);
-                ragMetrics.recordStageDuration("total", result, System.nanoTime() - totalStart);
-                log.info("无工具降级生成完成: sessionId={}, outcome={}, 长度={}",
-                    sessionId, collector.outcome(), collected.length());
-            });
+        return answerService.streamWithoutTools(systemPrompt, userPrompt, sessionId, collector,
+            totalStart, llmProviderRegistry, settlement, ragMetrics);
     }
 
     /**

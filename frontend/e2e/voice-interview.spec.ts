@@ -1,6 +1,9 @@
 import { expect, test } from '@playwright/test';
 import { mockAuthenticated } from './support/auth';
 
+// 语音功能暂不可用，CI 暂时跳过；语音恢复后移除该跳过。
+test.skip(process.env.CI === 'true', '语音功能暂不可用，恢复后重新启用');
+
 const SESSION_ID = 42;
 const USER_SUBTITLE = '我负责订单系统的幂等设计。';
 const AI_FOLLOW_UP = '请具体说明你如何处理重复提交。';

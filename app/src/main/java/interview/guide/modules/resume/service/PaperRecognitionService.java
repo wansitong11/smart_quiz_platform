@@ -221,6 +221,10 @@ public class PaperRecognitionService {
   }
 
   private PaperUploadResult doUpload(List<MultipartFile> files) {
+    Long ownerId = ownerScope.currentUserId();
+    if (ownerId == null) {
+      throw new BusinessException(ErrorCode.AUTH_TOKEN_INVALID, "登录状态无效，请重新登录");
+    }
     List<MultipartFile> validFiles = validateFiles(files);
 
     List<String> hashes = new ArrayList<>();
@@ -238,7 +242,7 @@ public class PaperRecognitionService {
         : fileHashService.calculateHash(String.join(":", hashes).getBytes(StandardCharsets.UTF_8));
 
     Optional<PracticePaperEntity> existing =
-        resumeRepository.findByFileHashScoped(fileHash, ownerScope.effectiveOwnerId());
+        resumeRepository.findByFileHashScoped(fileHash, ownerId);
     if (existing.isPresent()) {
       PracticePaperEntity paper = existing.get();
       PaperFlowLog.bindPaperId(paper.getId());
@@ -255,7 +259,7 @@ public class PaperRecognitionService {
     PracticePaperEntity paper = transactionalExecutor.call(() -> {
       PracticePaperEntity entity = new PracticePaperEntity();
       entity.setFileHash(fileHash);
-      entity.setOwnerId(ownerScope.currentUserId());
+      entity.setOwnerId(ownerId);
       entity.setOriginalFilename(validFiles.size() == 1
           ? validFiles.get(0).getOriginalFilename()
           : "多页试卷（" + validFiles.size() + " 个文件）");

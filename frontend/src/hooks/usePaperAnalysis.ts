@@ -101,6 +101,11 @@ export function usePaperAnalysis() {
   const loadPaper = useCallback(async (id: number) => {
     const detail = await historyApi.getResumeDetail(id);
     setPaperDetail(detail);
+    if (detail.canStartPractice) {
+      setError('');
+      setStage('ready');
+      return;
+    }
     if (detail.inputStatus && detail.inputStatus !== 'COMPLETED') {
       if (detail.inputStatus === 'FAILED') {
         setError(detail.inputError || '文件解析失败，请重试');
@@ -110,7 +115,6 @@ export function usePaperAnalysis() {
       setStage('input');
       return;
     }
-    const latest = detail.analyses?.[0];
     const recognition = detail.recognitionStatus;
     // 扫描件先进入识别 / 校对；确认切题后 recognitionStatus=EXTRACTING，回到切题进度。
     if (recognition && recognition !== 'NONE' && recognition !== 'READY'
@@ -118,9 +122,8 @@ export function usePaperAnalysis() {
       setStage('recognition');
       return;
     }
-    if (detail.analysisStatus === 'COMPLETED' && latest?.practiceSessionId) {
-      setStage('ready');
-    } else if (detail.analysisStatus === 'FAILED') {
+    if (detail.analysisStatus === 'FAILED' || detail.analysisStatus === 'COMPLETED') {
+      setError(detail.analysisError || '当前切题结果不可用，请先核对');
       setStage('ready');
     } else {
       setStage('extracting');
@@ -223,6 +226,10 @@ export function usePaperAnalysis() {
    * 从试卷进入时按试卷 ID 开；从报告进入时按会话对应的试卷开。
    */
   const handleStartPractice = async () => {
+    if (paperId && !paperDetail?.canStartPractice) {
+      setError('当前切题结果不可用，请先核对');
+      return;
+    }
     if (!paperId && !sessionId) {
       setError('该材料还没有生成练习，请先等待切题完成');
       return;

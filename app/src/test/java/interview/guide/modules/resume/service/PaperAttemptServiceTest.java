@@ -6,6 +6,7 @@ import interview.guide.common.ai.AiCostControl;
 import interview.guide.common.ai.AiCostEstimateInput;
 import interview.guide.common.ai.AiFeature;
 import interview.guide.common.exception.BusinessException;
+import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.practice.model.AnswerKeyDTO;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
@@ -29,6 +30,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
@@ -43,6 +45,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.lenient;
 
 @ExtendWith(MockitoExtension.class)
 @DisplayName("试卷作答")
@@ -67,6 +70,10 @@ class PaperAttemptServiceTest {
   private PaperContentGuard paperContentGuard;
   @Mock
   private AiCostControl aiCostControl;
+  @Mock
+  private OwnerScope ownerScope;
+  @Mock
+  private PaperExtractionAvailability extractionAvailability;
 
   private final ObjectMapper objectMapper = new ObjectMapper();
   private final AtomicBoolean contentLockHeld = new AtomicBoolean();
@@ -76,7 +83,12 @@ class PaperAttemptServiceTest {
   void setUp() {
     service = new PaperAttemptService(resumePersistenceService, interviewPersistenceService,
         interviewSessionService, structureService, resumeUploadService, redisService,
-        paperContentGuard, aiCostControl);
+        paperContentGuard, aiCostControl, ownerScope, extractionAvailability);
+    lenient().when(ownerScope.currentUserId()).thenReturn(42L);
+    lenient().when(extractionAvailability.current(any(), any(), any())).thenAnswer(invocation -> {
+      List<PracticeSessionEntity> sessions = invocation.getArgument(1);
+      return sessions.stream().findFirst();
+    });
     when(redisService.executeWithLock(anyString(), anyLong(), any(), any()))
         .thenAnswer(invocation -> {
           RedisService.LockedOperation<?> operation = invocation.getArgument(3);
@@ -123,6 +135,7 @@ class PaperAttemptServiceTest {
   private PracticeSessionEntity session(PracticeSessionEntity.SessionStatus status) {
     PracticeSessionEntity session = new PracticeSessionEntity();
     session.setSessionId("existing-session");
+    session.setOwnerId(42L);
     session.setSourceType("PAPER");
     session.setStatus(status);
     session.setSkillId("chinese");
@@ -136,6 +149,9 @@ class PaperAttemptServiceTest {
 
   private PracticePaperEntity readyPaper() {
     PracticePaperEntity paper = new PracticePaperEntity();
+    paper.setId(PAPER_ID);
+    paper.setOwnerId(42L);
+    paper.setAnalysisTaskId("current-task");
     paper.setRecognitionStatus(interview.guide.modules.practice.model.RecognitionStatus.READY);
     paper.setAnalysisStatus(interview.guide.common.model.AsyncTaskStatus.COMPLETED);
     paper.setContentRevision(CURRENT_CONTENT_REVISION);
@@ -148,6 +164,8 @@ class PaperAttemptServiceTest {
     when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(readyPaper()));
     when(interviewPersistenceService.findByResumeId(PAPER_ID))
         .thenReturn(List.of(session(PracticeSessionEntity.SessionStatus.IN_PROGRESS)));
+    when(interviewPersistenceService.findPaperSessionIdsWithAnswers(PAPER_ID))
+        .thenReturn(Set.of("existing-session"));
     InterviewSessionDTO existing = new InterviewSessionDTO("existing-session", "", 2, 0, List.of(),
         InterviewSessionDTO.SessionStatus.IN_PROGRESS, null, null, null, null);
     when(interviewSessionService.getSession("existing-session")).thenReturn(existing);
@@ -283,12 +301,39 @@ class PaperAttemptServiceTest {
   }
 
   @Test
+  @DisplayName("管理员全局只读不能代其他用户开始作答")
+  void rejectsOtherOwnersPaper() {
+    PracticePaperEntity paper = readyPaper();
+    paper.setOwnerId(99L);
+    when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(paper));
+
+    assertThatThrownBy(() -> service.startAttempt(PAPER_ID)).isInstanceOf(BusinessException.class);
+    verify(interviewSessionService, never()).markPaperAttemptStarted(anyString());
+  }
+
+  @Test
+  @DisplayName("有答案的旧版本草稿保留并拒绝继续")
+  void preservesAnsweredStaleDraft() {
+    PracticeSessionEntity stale = session(PracticeSessionEntity.SessionStatus.CREATED);
+    stale.setPaperContentRevision(9L);
+    when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(readyPaper()));
+    when(interviewPersistenceService.findByResumeId(PAPER_ID)).thenReturn(List.of(stale));
+    when(interviewPersistenceService.findPaperSessionIdsWithAnswers(PAPER_ID))
+        .thenReturn(Set.of("existing-session"));
+
+    assertThatThrownBy(() -> service.startAttempt(PAPER_ID)).isInstanceOf(BusinessException.class);
+    verify(interviewSessionService, never()).markPaperAttemptStarted(anyString());
+  }
+
+  @Test
   @DisplayName("未完成会话的内容版本不一致时拒绝继续")
   void rejectsUnfinishedAttemptWithStaleContentRevision() {
     when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(readyPaper()));
     PracticeSessionEntity stale = session(PracticeSessionEntity.SessionStatus.IN_PROGRESS);
     stale.setPaperContentRevision(9L);
     when(interviewPersistenceService.findByResumeId(PAPER_ID)).thenReturn(List.of(stale));
+    when(interviewPersistenceService.findPaperSessionIdsWithAnswers(PAPER_ID))
+        .thenReturn(Set.of("existing-session"));
 
     assertThatThrownBy(() -> service.startAttempt(PAPER_ID))
         .isInstanceOf(BusinessException.class)
@@ -376,6 +421,24 @@ class PaperAttemptServiceTest {
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("内容在开始作答前已更新");
 
+    verify(interviewSessionService, never()).createSessionFromQuestions(
+        any(), any(), any(), any(), any(), any(), any(), any(), anyString());
+  }
+
+  @Test
+  @DisplayName("构建期间切题任务变化时拒绝创建旧结构会话")
+  void rejectsAttemptWhenTaskChangesDuringBuild() {
+    PracticePaperEntity original = readyPaper();
+    PracticePaperEntity changed = readyPaper();
+    changed.setAnalysisTaskId("new-task");
+    when(resumePersistenceService.findById(PAPER_ID))
+        .thenReturn(Optional.of(original), Optional.of(changed));
+    when(interviewPersistenceService.findByResumeId(PAPER_ID))
+        .thenReturn(List.of(session(PracticeSessionEntity.SessionStatus.EVALUATED)));
+    when(structureService.build(PAPER_ID)).thenReturn(built(treeWithAnsweredQuestions()));
+
+    assertThatThrownBy(() -> service.startAttempt(PAPER_ID))
+        .isInstanceOf(BusinessException.class).hasMessageContaining("切题任务已更新");
     verify(interviewSessionService, never()).createSessionFromQuestions(
         any(), any(), any(), any(), any(), any(), any(), any(), anyString());
   }

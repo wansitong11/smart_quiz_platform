@@ -8,6 +8,7 @@ import interview.guide.common.ai.AiFeature;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
+import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.infrastructure.redis.RedisService;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
@@ -23,6 +24,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -49,6 +51,8 @@ public class PaperAttemptService {
     private final RedisService redisService;
     private final PaperContentGuard paperContentGuard;
     private final AiCostControl aiCostControl;
+    private final OwnerScope ownerScope;
+    private final PaperExtractionAvailability extractionAvailability;
 
     /**
      * 开始（或继续）一次作答。
@@ -76,26 +80,32 @@ public class PaperAttemptService {
 
         return paperContentGuard.withPaperLock(
             paperId,
-            () -> createAttemptIfContentUnchanged(paperId, plan.contentRevision(), built)
+            () -> createAttemptIfContentUnchanged(paperId, plan.contentRevision(), plan.analysisTaskId(), built)
         );
     }
 
     private AttemptPlan inspectAttempt(Long paperId) {
         PracticePaperEntity paper = requirePaper(paperId);
-        assertPaperReadyForAttempt(paper);
-
         List<PracticeSessionEntity> sessions = paperSessions(paperId);
-        PracticeSessionEntity resumable = findResumableSession(sessions, paper);
+        Set<String> answered = interviewPersistenceService.findPaperSessionIdsWithAnswers(paperId);
+        PracticeSessionEntity resumable = findResumableSession(sessions, paper, answered, true);
         if (resumable != null) {
             interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
             log.info("继续未完成的作答: paperId={}, sessionId={}, status={}",
                 paperId, resumable.getSessionId(), resumable.getStatus());
             return new AttemptPlan(
                 interviewSessionService.getSession(resumable.getSessionId()),
-                paper.getContentRevision()
+                paper.getContentRevision(), paper.getAnalysisTaskId()
             );
         }
-        return new AttemptPlan(null, paper.getContentRevision());
+        requireCurrentExtraction(paper, sessions);
+        resumable = findResumableSession(sessions, paper, answered, false);
+        if (resumable != null) {
+            interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
+            return new AttemptPlan(interviewSessionService.getSession(resumable.getSessionId()),
+                paper.getContentRevision(), paper.getAnalysisTaskId());
+        }
+        return new AttemptPlan(null, paper.getContentRevision(), paper.getAnalysisTaskId());
     }
 
     private void assertAnswerKeysUsable(
@@ -147,6 +157,7 @@ public class PaperAttemptService {
     private InterviewSessionDTO createAttemptIfContentUnchanged(
         Long paperId,
         long expectedRevision,
+        String expectedAnalysisTaskId,
         PaperStructureService.BuiltStructure built
     ) {
         PracticePaperEntity paper = requirePaper(paperId);
@@ -156,10 +167,18 @@ public class PaperAttemptService {
                 "试卷内容在开始作答前已更新，请重新开始一次作答"
             );
         }
-        assertPaperReadyForAttempt(paper);
-
+        if (!Objects.equals(paper.getAnalysisTaskId(), expectedAnalysisTaskId)) {
+            throw new BusinessException(ErrorCode.PAPER_CONTENT_CHANGED, "切题任务已更新，请重新开始作答");
+        }
         List<PracticeSessionEntity> sessions = paperSessions(paperId);
-        PracticeSessionEntity resumable = findResumableSession(sessions, paper);
+        Set<String> answered = interviewPersistenceService.findPaperSessionIdsWithAnswers(paperId);
+        PracticeSessionEntity resumable = findResumableSession(sessions, paper, answered, true);
+        if (resumable != null) {
+            interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
+            return interviewSessionService.getSession(resumable.getSessionId());
+        }
+        PracticeSessionEntity template = requireCurrentExtraction(paper, sessions);
+        resumable = findResumableSession(sessions, paper, answered, false);
         if (resumable != null) {
             interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
             return interviewSessionService.getSession(resumable.getSessionId());
@@ -172,7 +191,6 @@ public class PaperAttemptService {
             .map(InterviewQuestionDTO::withoutAnswer)
             .toList();
 
-        PracticeSessionEntity template = sessions.get(0);
         InterviewSessionDTO session = interviewSessionService.createSessionFromQuestions(
             questions,
             paperTree.withQuestions(questions),
@@ -206,6 +224,9 @@ public class PaperAttemptService {
     }
 
     private void assertPaperReadyForAttempt(PracticePaperEntity paper) {
+        if (paper.getInputStatus() != AsyncTaskStatus.COMPLETED) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "原始文件尚未处理完成");
+        }
         RecognitionStatus recognition = paper.getRecognitionStatus();
         if (recognition != RecognitionStatus.NONE && recognition != RecognitionStatus.READY) {
             throw new BusinessException(
@@ -213,8 +234,7 @@ public class PaperAttemptService {
                 "试卷仍在识别或等待校对，请完成识别并确认切题后再开始作答"
             );
         }
-        if (paper.getAnalysisStatus() == AsyncTaskStatus.PENDING
-            || paper.getAnalysisStatus() == AsyncTaskStatus.PROCESSING) {
+        if (paper.getAnalysisStatus() != AsyncTaskStatus.COMPLETED) {
             throw new BusinessException(
                 ErrorCode.BAD_REQUEST,
                 "试卷正在切题，请稍后再开始作答"
@@ -223,18 +243,30 @@ public class PaperAttemptService {
     }
 
     private PracticePaperEntity requirePaper(Long paperId) {
-        return resumePersistenceService.findById(paperId)
+        PracticePaperEntity paper = resumePersistenceService.findById(paperId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        Long ownerId = ownerScope.currentUserId();
+        if (ownerId == null || !Objects.equals(ownerId, paper.getOwnerId())) {
+            throw new BusinessException(ErrorCode.NOT_FOUND);
+        }
+        return paper;
+    }
+
+    private PracticeSessionEntity requireCurrentExtraction(PracticePaperEntity paper,
+                                                           List<PracticeSessionEntity> sessions) {
+        assertPaperReadyForAttempt(paper);
+        if (sessions.isEmpty()) {
+            throw new BusinessException(ErrorCode.PAPER_NO_QUESTION_FOUND, "该材料还没有切题结果，请先完成切题");
+        }
+        return extractionAvailability.current(paper, sessions,
+                resumePersistenceService.findAnalysesByResumeId(paper.getId()))
+            .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "当前切题结果不完整，请人工核对"));
     }
 
     private List<PracticeSessionEntity> paperSessions(Long paperId) {
         List<PracticeSessionEntity> sessions = interviewPersistenceService.findByResumeId(paperId).stream()
             .filter(session -> SOURCE_TYPE_PAPER.equals(session.getSourceType()))
             .toList();
-        if (sessions.isEmpty()) {
-            throw new BusinessException(ErrorCode.PAPER_NO_QUESTION_FOUND,
-                "该材料还没有切题结果，请先完成切题");
-        }
         return sessions;
     }
 
@@ -257,9 +289,29 @@ public class PaperAttemptService {
      */
     private PracticeSessionEntity findResumableSession(
         List<PracticeSessionEntity> sessions,
-        PracticePaperEntity paper
+        PracticePaperEntity paper,
+        Set<String> answered,
+        boolean answeredOnly
     ) {
         for (PracticeSessionEntity session : sessions) {
+            if (!Objects.equals(session.getOwnerId(), paper.getOwnerId())) {
+                continue;
+            }
+            if (answeredOnly && !answered.contains(session.getSessionId())) {
+                continue;
+            }
+            if (!answered.contains(session.getSessionId())
+                && (paper.getAnalysisTaskId() == null
+                    || (!Objects.equals(session.getAnalysisTaskId(), paper.getAnalysisTaskId())
+                        && !Objects.equals(session.getSourceAnalysisTaskId(), paper.getAnalysisTaskId())))) {
+                continue;
+            }
+            if (answered.contains(session.getSessionId())
+                && (session.getStatus() == PracticeSessionEntity.SessionStatus.CREATED
+                    || session.getStatus() == PracticeSessionEntity.SessionStatus.IN_PROGRESS)
+                && !hasCurrentContentRevision(session, paper)) {
+                assertContentRevision(session, paper);
+            }
             if (session.getStatus() == PracticeSessionEntity.SessionStatus.IN_PROGRESS) {
                 assertContentRevision(session, paper);
                 return session;
@@ -288,6 +340,7 @@ public class PaperAttemptService {
         .anyMatch(question -> !question.hasUsableAnswerKey());
     }
 
-    private record AttemptPlan(InterviewSessionDTO resumableSession, long contentRevision) {
+    private record AttemptPlan(InterviewSessionDTO resumableSession, long contentRevision,
+                               String analysisTaskId) {
     }
 }

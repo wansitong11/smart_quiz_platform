@@ -24,6 +24,10 @@ import java.util.Optional;
 @Repository
 public interface InterviewSessionRepository extends JpaRepository<PracticeSessionEntity, Long> {
 
+    @Query("SELECT DISTINCT s.sessionId FROM PracticeSessionEntity s JOIN s.answers a "
+        + "WHERE s.resumeId = :paperId AND s.sourceType = 'PAPER'")
+    List<String> findPaperSessionIdsWithAnswers(@Param("paperId") Long paperId);
+
     /**
      * 根据会话ID查找
      */

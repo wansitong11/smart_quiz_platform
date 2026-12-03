@@ -6,8 +6,10 @@ export function PaperAnalysisReadyPanel({ detail, onStart, onReanalyze }: {
   onStart: () => void;
   onReanalyze: () => void;
 }) {
-  const latest = detail?.analyses?.[0];
-  const canStart = Boolean(latest?.practiceSessionId);
+  const latest = detail?.analyses?.find(
+    analysis => analysis.practiceSessionId === detail.currentAnalysisSessionId,
+  );
+  const canStart = detail?.canStartPractice === true;
 
   return (
     <div className="space-y-6">

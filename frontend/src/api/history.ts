@@ -97,6 +97,8 @@ export interface ResumeDetail {
   inputStatus?: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
   inputError?: string | null;
   pageCount?: number | null;
+  currentAnalysisSessionId?: string | null;
+  canStartPractice?: boolean;
   analyses: AnalysisItem[];
   interviews: InterviewItem[];
 }

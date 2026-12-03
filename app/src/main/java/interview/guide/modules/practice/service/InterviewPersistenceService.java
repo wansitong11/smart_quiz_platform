@@ -28,6 +28,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 面试持久化服务
@@ -178,6 +179,9 @@ public class InterviewPersistenceService {
             session.setSkillId(skillId != null ? skillId : InterviewDefaults.SKILL_ID);
             session.setDifficulty(difficulty != null ? difficulty : InterviewDefaults.DIFFICULTY);
             session.setSourceType(sourceType != null ? sourceType : "NORMAL");
+            if ("PAPER".equals(session.getSourceType())) {
+                session.setSourceAnalysisTaskId(paperOpt.map(PracticePaperEntity::getAnalysisTaskId).orElse(null));
+            }
             session.setKnowledgeBaseId(knowledgeBaseId);
             session.setSubjectCategory(subjectCategory);
             session.setPaperContentRevision(
@@ -504,6 +508,10 @@ public class InterviewPersistenceService {
      */
     public List<PracticeSessionEntity> findByResumeId(Long resumeId) {
         return sessionRepository.findByResumeIdOrderByCreatedAtDesc(resumeId);
+    }
+
+    public Set<String> findPaperSessionIdsWithAnswers(Long paperId) {
+        return Set.copyOf(sessionRepository.findPaperSessionIdsWithAnswers(paperId));
     }
 
     /**

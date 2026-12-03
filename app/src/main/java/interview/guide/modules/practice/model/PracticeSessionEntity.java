@@ -41,6 +41,9 @@ public class PracticeSessionEntity {
 
     @Column(name = "analysis_task_id", length = 36)
     private String analysisTaskId;
+
+    @Column(name = "source_analysis_task_id", length = 36)
+    private String sourceAnalysisTaskId;
     
     // 练习学科
     @Column(length = 64)

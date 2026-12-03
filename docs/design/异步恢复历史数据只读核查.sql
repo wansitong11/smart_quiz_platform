@@ -35,6 +35,11 @@ SELECT session_id, evaluate_status, evaluate_attempt_id, evaluate_heartbeat_at
 FROM practice_sessions
 WHERE evaluate_task_id IS NULL AND evaluate_status IN ('PENDING', 'PROCESSING', 'FAILED');
 
+SELECT session_id, resume_id, status, paper_content_revision
+FROM practice_sessions
+WHERE source_type = 'PAPER' AND analysis_task_id IS NULL AND source_analysis_task_id IS NULL
+  AND status IN ('CREATED', 'IN_PROGRESS');
+
 SELECT session_id, question_index, COUNT(*) AS duplicate_count
 FROM practice_answers
 GROUP BY session_id, question_index

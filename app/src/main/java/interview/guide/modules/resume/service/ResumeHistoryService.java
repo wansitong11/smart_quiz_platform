@@ -2,6 +2,7 @@ package interview.guide.modules.resume.service;
 
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
+import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.infrastructure.export.PdfExportService;
 import interview.guide.modules.resume.mapper.ResumeMapper;
 import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
@@ -9,6 +10,9 @@ import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
 import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.common.model.AsyncTaskStatus;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.model.ResumeListItemDTO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +24,8 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 简历历史服务
@@ -35,6 +41,8 @@ public class ResumeHistoryService {
     private final PdfExportService pdfExportService;
     private final ObjectMapper objectMapper;
     private final ResumeMapper resumeMapper;
+    private final OwnerScope ownerScope;
+    private final PaperExtractionAvailability extractionAvailability;
 
     /**
      * 获取所有简历列表
@@ -90,9 +98,29 @@ public class ResumeHistoryService {
             .map(resumePersistenceService::toAnalysisHistoryDTO)
             .toList();
 
-        List<InterviewHistoryItemDTO> interviewHistory = resumeMapper.toInterviewHistoryList(
-            interviewPersistenceService.findByResumeId(id)
-        );
+        List<PracticeSessionEntity> sessions = interviewPersistenceService.findByResumeId(id);
+        List<InterviewHistoryItemDTO> interviewHistory = resumeMapper.toInterviewHistoryList(sessions);
+        String currentSessionId = extractionAvailability.current(resume, sessions, analyses)
+            .map(PracticeSessionEntity::getSessionId).orElse(null);
+        Long viewerId = ownerScope.currentUserId();
+        Set<String> answered = interviewPersistenceService.findPaperSessionIdsWithAnswers(id);
+        boolean ownsPaper = viewerId != null && Objects.equals(viewerId, resume.getOwnerId());
+        boolean outdatedActive = sessions.stream().anyMatch(session -> "PAPER".equals(session.getSourceType())
+            && Objects.equals(session.getOwnerId(), viewerId)
+            && (session.getStatus() == PracticeSessionEntity.SessionStatus.IN_PROGRESS
+                || (session.getStatus() == PracticeSessionEntity.SessionStatus.CREATED
+                    && answered.contains(session.getSessionId())))
+            && !Objects.equals(session.getPaperContentRevision(), resume.getContentRevision()));
+        boolean resumable = sessions.stream().anyMatch(session -> "PAPER".equals(session.getSourceType())
+            && Objects.equals(session.getOwnerId(), viewerId)
+            && answered.contains(session.getSessionId())
+            && (session.getStatus() == PracticeSessionEntity.SessionStatus.CREATED
+                || session.getStatus() == PracticeSessionEntity.SessionStatus.IN_PROGRESS)
+            && Objects.equals(session.getPaperContentRevision(), resume.getContentRevision()));
+        boolean canCreate = currentSessionId != null && resume.getInputStatus() == AsyncTaskStatus.COMPLETED
+            && (resume.getRecognitionStatus() == RecognitionStatus.NONE
+                || resume.getRecognitionStatus() == RecognitionStatus.READY);
+        boolean canStart = ownsPaper && !outdatedActive && (resumable || canCreate);
 
         return new ResumeDetailDTO(
             resume.getId(),
@@ -110,6 +138,8 @@ public class ResumeHistoryService {
             resume.getInputStatus(),
             resume.getInputError(),
             resume.getPageCount(),
+            currentSessionId,
+            canStart,
             analysisHistory,
             interviewHistory
         );

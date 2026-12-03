@@ -113,15 +113,11 @@ public class KnowledgeBaseQueryService {
     }
 
     private String reviewedSuffix(String answer, RagEvidenceSession session) {
-        if (!citeSources || session.failed() || NO_RESULT_RESPONSE.equals(answer)) return "";
-        authorizeScope(session.originalScope(), session);
-        var result = session.citations(answer);
-        return result.warning() + renderSourcesBlock(result.sources());
+        return evidenceService.reviewedSuffix(answer, session, citeSources, NO_RESULT_RESPONSE);
     }
 
     private void countHits(List<Long> ids, RagEvidenceSession session) {
-        List<Long> newIds = session == null ? ids : session.newlyCounted(ids);
-        if (!newIds.isEmpty()) countService.updateQuestionCounts(newIds);
+        evidenceService.countHits(ids, session);
     }
 
     private RagContextAssembler.ContextResult assembleContext(List<Document> docs, ResolvedScope scope) {
@@ -173,7 +169,7 @@ public class KnowledgeBaseQueryService {
         this.evidenceReviewService = evidenceReviewService;
         this.prompts = new RagPromptRenderer(queryProperties, resourceLoader);
         this.evidenceService = new RagEvidenceService(ownerScope, knowledgeBaseRepository,
-            contextAssembler, queryProperties, evidenceReviewService);
+            contextAssembler, queryProperties, evidenceReviewService, countService);
         this.retriever = new RagRetriever(queryProperties, vectorService, ragMetrics,
             llmProviderRegistry, prompts, evidenceService);
         this.shortQueryLength = queryProperties.getSearch().getShortQueryLength();
@@ -1241,17 +1237,7 @@ public class KnowledgeBaseQueryService {
      * 本轮实际命中的资料（去重，保持首次出现顺序）——用于提问计数归位与出处。
      */
     List<Long> hitKnowledgeBaseIds(List<Document> docs) {
-        if (docs == null || docs.isEmpty()) {
-            return List.of();
-        }
-        Set<Long> ids = new LinkedHashSet<>();
-        for (Document doc : docs) {
-            Long id = knowledgeBaseIdOf(doc);
-            if (id != null) {
-                ids.add(id);
-            }
-        }
-        return List.copyOf(ids);
+        return evidenceService.hitKnowledgeBaseIds(docs);
     }
 
     /**
@@ -1342,18 +1328,7 @@ public class KnowledgeBaseQueryService {
     }
 
     private String renderSourcesBlock(List<RagStreamEvent.Source> sources) {
-        if (sources == null || sources.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder("\n\n**出处**\n");
-        for (RagStreamEvent.Source source : sources) {
-            sb.append("- 《").append(source.name()).append("》");
-            if (source.segments() > 1) {
-                sb.append("（").append(source.segments()).append(" 段）");
-            }
-            sb.append('\n');
-        }
-        return sb.toString();
+        return evidenceService.renderSourcesBlock(sources);
     }
 
     /**

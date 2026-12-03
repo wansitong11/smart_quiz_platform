@@ -10,6 +10,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import org.springframework.ai.document.Document;
+import interview.guide.modules.knowledgebase.model.RagStreamEvent;
 
 final class RagEvidenceService {
   private final OwnerScope ownerScope;
@@ -17,15 +18,50 @@ final class RagEvidenceService {
   private final RagContextAssembler assembler;
   private final KnowledgeBaseQueryProperties properties;
   private final RagEvidenceReviewService reviewer;
+  private final KnowledgeBaseCountService countService;
 
   RagEvidenceService(OwnerScope ownerScope, KnowledgeBaseRepository repository,
       RagContextAssembler assembler, KnowledgeBaseQueryProperties properties,
-      RagEvidenceReviewService reviewer) {
+      RagEvidenceReviewService reviewer, KnowledgeBaseCountService countService) {
     this.ownerScope = ownerScope;
     this.repository = repository;
     this.assembler = assembler;
     this.properties = properties;
     this.reviewer = reviewer;
+    this.countService = countService;
+  }
+
+  void countHits(List<Long> ids, RagEvidenceSession session) {
+    List<Long> newIds = session == null ? ids : session.newlyCounted(ids);
+    if (!newIds.isEmpty()) countService.updateQuestionCounts(newIds);
+  }
+
+  List<Long> hitKnowledgeBaseIds(List<Document> docs) {
+    if (docs == null || docs.isEmpty()) return List.of();
+    Set<Long> ids = new LinkedHashSet<>();
+    for (Document doc : docs) {
+      Long id = RagRetriever.knowledgeBaseIdOf(doc);
+      if (id != null) ids.add(id);
+    }
+    return List.copyOf(ids);
+  }
+
+  String reviewedSuffix(String answer, RagEvidenceSession session, boolean citeSources, String noResultResponse) {
+    if (!citeSources || session.failed() || noResultResponse.equals(answer)) return "";
+    authorize(session.originalScope(), session);
+    var result = session.citations(answer);
+    return result.warning() + renderSourcesBlock(result.sources());
+  }
+
+  String renderSourcesBlock(List<RagStreamEvent.Source> sources) {
+    if (sources == null || sources.isEmpty()) return "";
+    StringBuilder result = new StringBuilder("\n\n**出处**\n");
+    for (RagStreamEvent.Source source : sources) {
+      result.append("- 《").append(source.name()).append("》");
+      if (source.segments() > 1) result.append("（").append(source.segments()).append(" 段）");
+      result.append('\n');
+    }
+    return result.toString();
   }
 
   ResolvedScope authorize(ResolvedScope scope, RagEvidenceSession session) {

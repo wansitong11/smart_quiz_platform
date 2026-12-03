@@ -20,14 +20,18 @@ import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
+import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.io.IOException;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -92,6 +96,44 @@ public class FileStorageService {
         }
     }
 
+    /** 按调用方给定的键上传：键可先持久登记，再上传，避免上传成功但返回前崩溃导致无法登记。 */
+    public String uploadBytesAtKey(String fileKey, byte[] data, String contentType, String contentSha256) {
+        byte[] snapshot = data.clone();
+        requireContentMatch(fileKey, null, snapshot, contentSha256);
+        putObject(fileKey, snapshot, contentType, contentSha256);
+        verifyUploaded(fileKey, snapshot.length, contentSha256);
+        return fileKey;
+    }
+
+    /** 只生成文件键、不上传，供调用方先登记候选。 */
+    public String generateStorageKey(String filename, String prefix) {
+        return generateFileKey(filename, prefix);
+    }
+
+    /** 生成绑定内容的素材键：完整 UUID 保证唯一，摘要段用于上传时校验。 */
+    public String generateStorageKey(String filename, String prefix, String contentSha256) {
+        LocalDateTime now = LocalDateTime.now();
+        String datePath = now.format(DATE_PATH_FORMAT);
+        String uuid = UUID.randomUUID().toString();
+        String safeName = sanitizeFilename(filename);
+        return String.format("%s/%s/%s-%s-%s", prefix, datePath, safeName, uuid, contentSha256);
+    }
+
+    /** 计算内容的 SHA-256 十六进制摘要，用于内容寻址键和上传后校验。 */
+    public String sha256Hex(byte[] data) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(data);
+            StringBuilder hex = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16))
+                    .append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 not available", e);
+        }
+    }
+
     /** 页图 key 带随机后缀：删页重排页码后不会与其它页的 key 冲突。 */
     public String uploadPageImage(Long paperId, int pageNo, byte[] jpeg) {
         String fileKey = pageImageKey(paperId, pageNo);
@@ -115,30 +157,112 @@ public class FileStorageService {
         return String.format("papers/%d/pages/%d-%s.jpg", paperId, pageNo, suffix);
     }
 
-    /** Upload a page image namespaced by task and attempt so old-attempt objects are never reused or deleted. */
+    /** 页图按内容寻址：同内容同键、幂等；不同内容必得不同键，迟到上传不会覆盖已发布对象。 */
+    public String pageImageKey(Long paperId, int pageNo, String taskId, String attemptId, String contentSha256) {
+        return String.format("papers/%d/pages/%s/%s/%d-%s.jpg",
+            paperId, taskId, attemptId, pageNo, contentSha256);
+    }
+
+    /** 上传页图：先生成内容摘要、登记键，再按该键上传并校验。 */
     public String uploadPageImage(Long paperId, int pageNo, String taskId, String attemptId, byte[] jpeg) {
-        String fileKey = pageImageKey(paperId, pageNo, taskId, attemptId);
+        String sha256 = sha256Hex(jpeg);
+        return uploadPageImageAtKey(pageImageKey(paperId, pageNo, taskId, attemptId, sha256), jpeg, sha256);
+    }
+
+    /** 按调用方给定的内容寻址键上传页图，强制校验字节、登记摘要与键三者一致。 */
+    public String uploadPageImageAtKey(String fileKey, byte[] jpeg, String contentSha256) {
+        byte[] snapshot = jpeg.clone();
+        requireContentMatch(fileKey, ".jpg", snapshot, contentSha256);
+        putObject(fileKey, snapshot, "image/jpeg", contentSha256);
+        verifyUploaded(fileKey, snapshot.length, contentSha256);
+        return fileKey;
+    }
+
+    private void requireContentMatch(String fileKey, String keySuffix, byte[] data, String declaredSha256) {
+        String actualSha256 = sha256Hex(data);
+        if (declaredSha256 == null || !actualSha256.equalsIgnoreCase(declaredSha256)) {
+            throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED,
+                "上传摘要与数据不一致: " + fileKey);
+        }
+        String keySha256 = extractKeyDigest(fileKey, keySuffix);
+        if (!keySha256.equalsIgnoreCase(actualSha256)) {
+            throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED,
+                "对象键与内容摘要不匹配: " + fileKey);
+        }
+    }
+
+    /** 从键的固定末尾解析摘要：页图去掉 .jpg，素材摘要固定在最后一段，前面的用户文件名无法影响。 */
+    private String extractKeyDigest(String fileKey, String keySuffix) {
+        String core = fileKey;
+        if (keySuffix != null) {
+            if (!fileKey.endsWith(keySuffix)) {
+                throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED,
+                    "对象键格式不合法: " + fileKey);
+            }
+            core = fileKey.substring(0, fileKey.length() - keySuffix.length());
+        }
+        int separator = core.lastIndexOf('-');
+        if (separator < 0 || separator == core.length() - 1) {
+            throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED,
+                "对象键缺少内容摘要: " + fileKey);
+        }
+        String keySha256 = core.substring(separator + 1);
+        if (!keySha256.matches("[0-9a-fA-F]{64}")) {
+            throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED,
+                "对象键摘要格式不合法: " + fileKey);
+        }
+        return keySha256;
+    }
+
+    private void putObject(String fileKey, byte[] data, String contentType, String contentSha256) {
         try {
             PutObjectRequest putRequest = PutObjectRequest.builder()
                 .bucket(storageConfig.getBucket())
                 .key(fileKey)
-                .contentType("image/jpeg")
-                .contentLength((long) jpeg.length)
+                .contentType(contentType)
+                .contentLength((long) data.length)
+                .metadata(Map.of("sha256", contentSha256))
                 .build();
-            s3Client.putObject(putRequest, RequestBody.fromBytes(jpeg));
-            return fileKey;
+            s3Client.putObject(putRequest, RequestBody.fromBytes(data));
+            log.info("字节文件上传成功: {} ({} bytes)", fileKey, data.length);
         } catch (S3Exception e) {
-            log.error("Upload page image failed: paperId={}, pageNo={}, taskId={}, attemptId={}, error={}",
-                paperId, pageNo, taskId, attemptId, e.getMessage(), e);
-            throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED, "Page image storage failed");
+            log.error("上传字节文件到RustFS失败: key={}, error={}", fileKey, e.getMessage(), e);
+            throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED, "文件存储失败: " + e.getMessage());
         }
     }
 
-    public String pageImageKey(Long paperId, int pageNo, String taskId, String attemptId) {
-        String suffix = UUID.randomUUID().toString().substring(0, 8);
-        return String.format("papers/%d/pages/%s/%s/%d-%s.jpg", paperId, taskId, attemptId, pageNo, suffix);
+    private void verifyUploaded(String fileKey, long expectedLength, String expectedSha256) {
+        try {
+            HeadObjectResponse head = s3Client.headObject(HeadObjectRequest.builder()
+                .bucket(storageConfig.getBucket())
+                .key(fileKey)
+                .build());
+            long actualLength = head.contentLength() == null ? -1L : head.contentLength();
+            if (actualLength != expectedLength) {
+                throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED,
+                    "上传长度校验失败: " + fileKey);
+            }
+            String actualSha256 = head.metadata() == null ? null : head.metadata().get("sha256");
+            if (actualSha256 != null && !actualSha256.equalsIgnoreCase(expectedSha256)) {
+                throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED,
+                    "上传摘要校验失败: " + fileKey);
+            }
+            byte[] stored = s3Client.getObjectAsBytes(GetObjectRequest.builder()
+                .bucket(storageConfig.getBucket())
+                .key(fileKey)
+                .build()).asByteArray();
+            if (stored.length != expectedLength || !sha256Hex(stored).equalsIgnoreCase(expectedSha256)) {
+                throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED,
+                    "上传内容校验失败: " + fileKey);
+            }
+            if (actualSha256 == null) {
+                log.warn("对象未返回 sha256 元数据，已按实际内容校验: {}", fileKey);
+            }
+        } catch (S3Exception e) {
+            log.error("上传后校验失败: key={}, error={}", fileKey, e.getMessage(), e);
+            throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED, "上传校验失败: " + fileKey);
+        }
     }
-
     public void deleteIfExists(String fileKey) {
         deleteFile(fileKey);
     }
@@ -324,7 +448,7 @@ public class FileStorageService {
     private String generateFileKey(String originalFilename, String prefix) {
         LocalDateTime now = LocalDateTime.now();
         String datePath = now.format(DATE_PATH_FORMAT);
-        String uuid = UUID.randomUUID().toString().substring(0, 8);
+        String uuid = UUID.randomUUID().toString();
         String safeName = sanitizeFilename(originalFilename);
         return String.format("%s/%s/%s_%s", prefix, datePath, uuid, safeName);
     }

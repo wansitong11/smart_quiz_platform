@@ -115,6 +115,9 @@ public class KnowledgeBaseEntity {
     @Column(name = "vector_attempt_id", length = 36)
     private String vectorAttemptId;
 
+    @Column(name = "vector_job_id", length = 36)
+    private String vectorJobId;
+
     // 问题生成状态
     @Enumerated(EnumType.STRING)
     @Column(length = 20)
@@ -322,6 +325,14 @@ public class KnowledgeBaseEntity {
 
     public void setVectorAttemptId(String vectorAttemptId) {
         this.vectorAttemptId = vectorAttemptId;
+    }
+
+    public String getVectorJobId() {
+        return vectorJobId;
+    }
+
+    public void setVectorJobId(String vectorJobId) {
+        this.vectorJobId = vectorJobId;
     }
 
     public void setVectorizedAt(LocalDateTime vectorizedAt) {

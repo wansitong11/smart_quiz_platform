@@ -83,9 +83,7 @@ public class KnowledgeBasePersistenceService {
      * Embedding 已在调用前完成，不会进入本数据库事务。
      */
     @Transactional(rollbackFor = Exception.class)
-    public void activateVectorJobAndUpdateSnapshot(Long knowledgeBaseId, String attemptId,
-                                                    String jobId, int chunkCount,
-                                                    String vectorConfig) {
+    public void registerVectorJob(Long knowledgeBaseId, String attemptId, String jobId) {
         KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdForUpdate(knowledgeBaseId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (kb.getVectorStatus() != VectorStatus.PROCESSING
@@ -93,12 +91,35 @@ public class KnowledgeBasePersistenceService {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,
                 "向量化任务执行权已失效");
         }
+        kb.setVectorJobId(jobId);
+        knowledgeBaseRepository.save(kb);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void activateVectorJobAndUpdateSnapshot(Long knowledgeBaseId, String attemptId,
+                                                    String jobId, int chunkCount,
+                                                    String vectorConfig) {
+        KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdForUpdate(knowledgeBaseId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (kb.getVectorStatus() != VectorStatus.PROCESSING
+            || !Objects.equals(kb.getVectorAttemptId(), attemptId)
+            || !Objects.equals(kb.getVectorJobId(), jobId)) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,
+                "向量化任务执行权已失效");
+        }
         vectorRepository.deleteByKnowledgeBaseId(knowledgeBaseId);
-        vectorRepository.promoteVectorJob(knowledgeBaseId, jobId);
+        int promoted = vectorRepository.promoteVectorJob(knowledgeBaseId, jobId);
+        if (chunkCount <= 0 || promoted != chunkCount) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,
+                "向量化结果不完整");
+        }
         kb.setChunkCount(chunkCount);
         kb.setVectorConfig(vectorConfig);
         kb.setVectorizedAt(java.time.LocalDateTime.now());
         kb.setVectorUpdatedAt(java.time.LocalDateTime.now());
+        kb.setVectorStatus(VectorStatus.COMPLETED);
+        kb.setVectorError(null);
+        kb.setVectorAttemptId(null);
         knowledgeBaseRepository.save(kb);
     }
 

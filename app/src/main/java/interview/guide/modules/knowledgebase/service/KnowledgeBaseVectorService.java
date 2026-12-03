@@ -121,6 +121,9 @@ public class KnowledgeBaseVectorService {
                 throw new IllegalArgumentException("knowledgeBaseId不能为空");
             }
             jobId = UUID.randomUUID().toString();
+            if (attemptId != null && persistenceService != null) {
+                persistenceService.registerVectorJob(knowledgeBaseId, attemptId, jobId);
+            }
             log.info("开始向量化知识库: kbId={}, jobId={}, contentLength={}",
                 knowledgeBaseId, jobId, content.length());
 

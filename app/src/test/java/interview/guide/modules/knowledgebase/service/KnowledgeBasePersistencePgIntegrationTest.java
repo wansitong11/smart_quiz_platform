@@ -39,6 +39,7 @@ class KnowledgeBasePersistencePgIntegrationTest {
       var knowledgeBase = new KnowledgeBaseEntity();
       knowledgeBase.setVectorStatus(VectorStatus.PROCESSING);
       knowledgeBase.setVectorAttemptId("current");
+      knowledgeBase.setVectorJobId("job");
       when(knowledgeBaseRepository.findByIdForUpdate(1L)).thenReturn(Optional.of(knowledgeBase));
       var target = new KnowledgeBasePersistenceService(knowledgeBaseRepository, new VectorRepository(jdbc),
           mock(KbCategoryService.class), mock(OwnerScope.class), mock(KnowledgeBaseAccessService.class));
@@ -70,10 +71,13 @@ class KnowledgeBasePersistencePgIntegrationTest {
           String.class)).isEqualTo("job");
 
       doAnswer(invocation -> invocation.getArgument(0)).when(knowledgeBaseRepository).save(any());
+      knowledgeBase.setVectorStatus(VectorStatus.PROCESSING);
+      knowledgeBase.setVectorAttemptId("current");
       service.activateVectorJobAndUpdateSnapshot(1L, "current", "job", 1, "{}");
       assertThat(jdbc.queryForList("SELECT content FROM vector_store", String.class)).isEqualTo(List.of("新正文"));
       assertThat(jdbc.queryForObject("SELECT metadata->>'kb_id' FROM vector_store", String.class)).isEqualTo("1");
       assertThat(knowledgeBase.getChunkCount()).isEqualTo(1);
+      assertThat(knowledgeBase.getVectorStatus()).isEqualTo(VectorStatus.COMPLETED);
     }
   }
 }

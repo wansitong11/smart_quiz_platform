@@ -35,6 +35,7 @@ public enum ErrorCode {
     PAPER_RECOGNITION_FAILED(2015, "试卷图片识别失败"),
     PAPER_CONTENT_LOCKED(2016, "试卷有进行中的作答或批改"),
     PAPER_CONTENT_CHANGED(2017, "试卷内容已更新"),
+    PAPER_ANSWER_API_DEPRECATED(2018, "试卷作答已切换到新版保存接口，请刷新页面后重试"),
     
     // ========== 面试模块错误 3xxx ==========
     INTERVIEW_SESSION_EXPIRED(3002, "面试会话已过期"),

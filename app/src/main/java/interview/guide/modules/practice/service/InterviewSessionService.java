@@ -354,7 +354,13 @@ public class InterviewSessionService implements PracticeSessionPort {
      */
     public InterviewSessionDTO getSession(String sessionId) {
         // 1. 尝试从 Redis 缓存获取
-        Optional<CachedSession> cachedOpt = sessionCache.getSession(sessionId);
+        Optional<CachedSession> cachedOpt;
+        try {
+            cachedOpt = sessionCache.getSession(sessionId);
+        } catch (Exception e) {
+            log.warn("读取会话缓存失败，尝试从数据库恢复: sessionId={}", sessionId, e);
+            cachedOpt = Optional.empty();
+        }
         if (cachedOpt.isPresent()) {
             InterviewSessionDTO cached = toDTO(cachedOpt.get());
             if (cached.questionStatus() == AsyncTaskStatus.COMPLETED
@@ -383,14 +389,16 @@ public class InterviewSessionService implements PracticeSessionPort {
     public Optional<InterviewSessionDTO> findUnfinishedSession(Long resumeId) {
         try {
             // 1. 先从 Redis 缓存查找
-            Optional<String> cachedSessionIdOpt = sessionCache.findUnfinishedSessionId(resumeId);
+            Optional<String> cachedSessionIdOpt;
+            try {
+                cachedSessionIdOpt = sessionCache.findUnfinishedSessionId(resumeId);
+            } catch (Exception e) {
+                log.warn("读取未完成会话缓存失败，尝试从数据库恢复: resumeId={}", resumeId, e);
+                cachedSessionIdOpt = Optional.empty();
+            }
             if (cachedSessionIdOpt.isPresent()) {
                 String sessionId = cachedSessionIdOpt.get();
-                Optional<CachedSession> cachedOpt = sessionCache.getSession(sessionId);
-                if (cachedOpt.isPresent()) {
-                    log.debug("从 Redis 缓存找到未完成会话: resumeId={}, sessionId={}", resumeId, sessionId);
-                    return Optional.of(toDTO(cachedOpt.get()));
-                }
+                return Optional.of(getSession(sessionId));
             }
 
             // 2. 缓存未命中，从数据库查找
@@ -471,22 +479,24 @@ public class InterviewSessionService implements PracticeSessionPort {
             SessionStatus status = convertStatus(entity.getStatus());
 
             // 已保存的答案写回题目载荷，保持缓存中的树与数据库一致
-            sessionCache.saveSession(
-                entity.getSessionId(),
-                entity.getResume() != null ? entity.getResume().getResumeText() : "",
-                entity.getResume() != null ? entity.getResume().getId() : null,
-                entity.getKnowledgeBaseId(),
-                entity.getSubjectCategory(),
-                paperTree.withQuestions(questions),
-                entity.getCurrentQuestionIndex(),
-                status
-            );
+            String resumeText = entity.getResume() != null ? entity.getResume().getResumeText() : "";
+            Long resumeId = entity.getResume() != null ? entity.getResume().getId() : null;
+            PaperTree restoredTree = paperTree.withQuestions(questions);
+            CachedSession restored = new CachedSession(entity.getSessionId(), resumeText, resumeId,
+                entity.getKnowledgeBaseId(), entity.getSubjectCategory(), restoredTree,
+                entity.getCurrentQuestionIndex(), status, objectMapper);
+            try {
+                sessionCache.saveSession(entity.getSessionId(), resumeText, resumeId,
+                    entity.getKnowledgeBaseId(), entity.getSubjectCategory(), restoredTree,
+                    entity.getCurrentQuestionIndex(), status);
+            } catch (Exception e) {
+                log.warn("恢复会话缓存失败，继续使用数据库结果: sessionId={}", entity.getSessionId(), e);
+            }
 
             log.info("从数据库恢复会话到 Redis: sessionId={}, currentIndex={}, status={}",
                 entity.getSessionId(), entity.getCurrentQuestionIndex(), entity.getStatus());
 
-            // 返回缓存的会话
-            return sessionCache.getSession(entity.getSessionId()).orElse(null);
+            return restored;
         } catch (Exception e) {
             log.error("恢复会话失败: {}", e.getMessage(), e);
             return null;

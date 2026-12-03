@@ -65,6 +65,7 @@ public class KnowledgeBaseQueryService {
     private final RagPromptRenderer prompts;
     private final RagRetriever retriever;
     private final RagEvidenceService evidenceService;
+    private final RagQuerySettlement settlement;
     private final RagAnswerService answerService = new RagAnswerService(NO_RESULT_RESPONSE);
     private final int shortQueryLength;
     private final int topkShort;
@@ -181,6 +182,7 @@ public class KnowledgeBaseQueryService {
         this.citeSources = queryProperties.getSearch().isCiteSources();
         this.historyReader = historyReader;
         this.traceService = traceService;
+        this.settlement = new RagQuerySettlement(traceService);
         this.knowledgeSearchTool = knowledgeSearchTool;
         this.conversationHistoryTool = conversationHistoryTool;
         this.toolsEnabled = queryProperties.getTools().isEnabled();
@@ -712,26 +714,14 @@ public class KnowledgeBaseQueryService {
      * </p>
      */
     private void settle(RagQueryTraceCollector collector, boolean rejected) {
-        settle(collector, rejected, null);
+        settlement.settle(collector, rejected);
     }
 
     /**
      * @param forcedOutcome 非空时强制使用该结果（用于区分「查不到」与「服务错误」）
      */
     private void settle(RagQueryTraceCollector collector, boolean rejected, String forcedOutcome) {
-        if (!collector.toolCalls().isEmpty() && !collector.toolError()) {
-            collector.markIntent(RagQueryTraceEntity.INTENT_TOOL);
-        }
-        if (forcedOutcome != null) {
-            collector.markOutcome(forcedOutcome);
-        } else if (!rejected) {
-            collector.markOutcome(RagQueryTraceEntity.OUTCOME_ANSWERED);
-        } else if (collector.toolError()) {
-            collector.markOutcome(RagQueryTraceEntity.OUTCOME_TOOL_ERROR);
-        } else {
-            collector.markOutcome(RagQueryTraceEntity.OUTCOME_NO_HIT);
-        }
-        traceService.recordAsync(collector);
+        settlement.settle(collector, rejected, forcedOutcome);
     }
 
     /**

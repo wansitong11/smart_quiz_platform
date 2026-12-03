@@ -11,14 +11,15 @@ import interview.guide.common.ai.LlmProviderRegistry;
 import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.knowledgebase.metrics.RagMetrics;
 import interview.guide.modules.knowledgebase.service.scope.ResolvedScope;
-import lombok.extern.slf4j.Slf4j;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.document.Document;
 
-@Slf4j
 final class RagRetriever {
+  private static final Logger log = LoggerFactory.getLogger(KnowledgeBaseQueryService.class);
   private final int perKbQuota;
   private final boolean relevanceEnabled;
   private final double relevanceMinScore;

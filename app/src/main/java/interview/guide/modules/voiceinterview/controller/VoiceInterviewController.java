@@ -187,7 +187,12 @@ public class VoiceInterviewController {
                 .evaluateError(session.getEvaluateError())
                 .evaluateStatusUpdatedAt(session.getUpdatedAt());
 
-        evaluationService.findAvailableEvaluation(sessionId).ifPresent(builder::evaluation);
+        var available = evaluationService.findAvailableEvaluation(sessionId);
+        available.ifPresent(builder::evaluation);
+        if (status == AsyncTaskStatus.COMPLETED && available.isEmpty()) {
+            builder.evaluateStatus(AsyncTaskStatus.FAILED.name());
+            builder.evaluateError("评估结果不完整，请重新生成");
+        }
 
         return Result.success(builder.build());
     }
@@ -212,12 +217,14 @@ public class VoiceInterviewController {
 
         // If already completed, return cached result
         if (session.getEvaluateStatus() == AsyncTaskStatus.COMPLETED) {
-            VoiceEvaluationDetailDTO evaluation = evaluationService.getEvaluation(sessionId);
-            return Result.success(VoiceEvaluationStatusDTO.builder()
+            var available = evaluationService.findAvailableEvaluation(sessionId);
+            if (available.isPresent()) {
+                return Result.success(VoiceEvaluationStatusDTO.builder()
                     .evaluateStatus(AsyncTaskStatus.COMPLETED.name())
                     .evaluateStatusUpdatedAt(session.getUpdatedAt())
-                    .evaluation(evaluation)
+                    .evaluation(available.get())
                     .build());
+            }
         }
 
         // A POST is an explicit retry. Requeue PENDING tasks instead of returning

@@ -116,6 +116,14 @@ public interface VoiceInterviewSessionRepository extends JpaRepository<OralPract
 
     @Transactional
     @Modifying
+    @Query("UPDATE OralPracticeSessionEntity s SET s.evaluateStatus = 'PENDING', "
+        + "s.evaluateError = null, s.evaluateAttemptId = null, s.updatedAt = :now "
+        + "WHERE s.id = :sessionId AND (s.evaluateStatus IS NULL OR s.evaluateStatus IN ('PENDING','FAILED') "
+        + "OR (s.evaluateStatus = 'COMPLETED' AND s.evaluateCompletedAttemptId IS NULL))")
+    int requestEvaluation(@Param("sessionId") Long sessionId, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
     @Query("UPDATE OralPracticeSessionEntity s SET s.evaluateStatus = 'COMPLETED', "
         + "s.evaluateError = null, s.updatedAt = :now WHERE s.id = :sessionId "
         + "AND s.evaluateStatus = 'PROCESSING'")

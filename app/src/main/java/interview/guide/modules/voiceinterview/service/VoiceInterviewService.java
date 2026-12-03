@@ -741,7 +741,10 @@ public class VoiceInterviewService {
      */
     @Transactional
     public void triggerEvaluation(Long sessionId) {
-        updateEvaluateStatus(sessionId, AsyncTaskStatus.PENDING, null);
+        if (sessionRepository.requestEvaluation(sessionId, LocalDateTime.now()) != 1) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "评估状态已变化，请刷新后重试");
+        }
+        invalidateSessionCacheAfterCommit(sessionId);
         sendEvaluateTaskAfterCommit(sessionId);
     }
 

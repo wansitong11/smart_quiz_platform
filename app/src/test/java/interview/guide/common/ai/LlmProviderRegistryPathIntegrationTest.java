@@ -1,5 +1,7 @@
 package interview.guide.common.ai;
 
+import interview.guide.modules.llmprovider.service.ChatClientFactory;
+
 import com.sun.net.httpserver.HttpServer;
 import interview.guide.common.config.LlmProviderProperties;
 import interview.guide.common.config.LlmProviderProperties.ProviderConfig;
@@ -83,7 +85,7 @@ class LlmProviderRegistryPathIntegrationTest {
     properties.setProviders(providers);
     properties.setDefaultProvider("probe");
     ToolCallingManager toolCallingManager = DefaultToolCallingManager.builder().build();
-    return new LlmProviderRegistry(properties, toolCallingManager, null, null);
+    return new LlmProviderRegistry(new ChatClientFactory(properties, toolCallingManager, null, null));
   }
 
   @Test

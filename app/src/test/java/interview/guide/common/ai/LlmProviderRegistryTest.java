@@ -3,13 +3,13 @@ package interview.guide.common.ai;
 import interview.guide.common.config.LlmProviderProperties;
 import interview.guide.common.config.LlmProviderProperties.ProviderConfig;
 import interview.guide.common.exception.BusinessException;
+import interview.guide.modules.llmprovider.service.ChatClientFactory;
 import io.micrometer.observation.ObservationRegistry;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.ai.chat.client.ChatClient;
@@ -39,12 +39,13 @@ class LlmProviderRegistryTest {
     @Mock
     private io.micrometer.observation.ObservationRegistry observationRegistry;
 
-    @InjectMocks
     private LlmProviderRegistry registry;
+    private ChatClientFactory factory;
 
     @BeforeEach
     void setUp() {
-        // No need to manually create registry when using @InjectMocks
+        factory = new ChatClientFactory(properties, toolCallingManager, observationRegistry, null);
+        registry = new LlmProviderRegistry(factory);
     }
 
     @Test
@@ -153,11 +154,11 @@ class LlmProviderRegistryTest {
 
         registry.getPlainReasoningChatClient();
 
-        Field cacheField = LlmProviderRegistry.class.getDeclaredField("reasoningChatModelCache");
+        Field cacheField = ChatClientFactory.class.getDeclaredField("reasoningChatModelCache");
         cacheField.setAccessible(true);
         @SuppressWarnings("unchecked")
         Map<String, OpenAiChatModel> cache =
-            (Map<String, OpenAiChatModel>) cacheField.get(registry);
+            (Map<String, OpenAiChatModel>) cacheField.get(factory);
         OpenAiChatOptions options =
             (OpenAiChatOptions) cache.get(providerId).getDefaultOptions();
         assertEquals(Map.of("type", "enabled"), options.getExtraBody().get("thinking"));
@@ -179,11 +180,11 @@ class LlmProviderRegistryTest {
 
         registry.getChatClient(providerId);
 
-        Field cacheField = LlmProviderRegistry.class.getDeclaredField("chatModelCache");
+        Field cacheField = ChatClientFactory.class.getDeclaredField("chatModelCache");
         cacheField.setAccessible(true);
         @SuppressWarnings("unchecked")
         Map<String, OpenAiChatModel> cache =
-            (Map<String, OpenAiChatModel>) cacheField.get(registry);
+            (Map<String, OpenAiChatModel>) cacheField.get(factory);
 
         OpenAiChatOptions options =
             (OpenAiChatOptions) cache.get(providerId).getDefaultOptions();

@@ -1,12 +1,12 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { mockAuthenticated } from './support/auth';
 
-const file = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(`简历测试 ${name}`) });
+const file = (name: string) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(`试卷测试 ${name}`) });
 const row = (page: Page, name: string) => page.locator('section .divide-y > div')
   .filter({ has: page.getByText(name, { exact: true }) });
 const success = (route: Route, data: unknown) => route.fulfill({ json: { code: 200, message: 'success', data } });
 const result = (id: number, analysisStatus: string, extra = {}) => ({
-  resume: { id, filename: '简历.txt', analysisStatus },
+  resume: { id, filename: '试卷.txt', analysisStatus },
   storage: { resumeId: id }, enqueueAccepted: true, duplicate: false, message: '', ...extra,
 });
 
@@ -14,7 +14,7 @@ test.beforeEach(async ({ page }) => {
   await mockAuthenticated(page);
 });
 
-test('批量简历保留各自分析状态，兼容历史重复响应，并按分析阶段重试', async ({ page }) => {
+test('批量试卷保留各自切题状态，兼容历史重复响应，并按切题阶段重试', async ({ page }) => {
   let uploads = 0;
   let retries = 0;
   await page.route('**/api/resumes/upload', route => {
@@ -34,7 +34,7 @@ test('批量简历保留各自分析状态，兼容历史重复响应，并按�
   await expect(row(page, 'duplicate.txt')).toContainText('已存在');
   await expect(row(page, 'duplicate.txt')).toContainText('已完成');
   await expect(row(page, 'failed.txt')).toContainText('分析任务投递失败');
-  await row(page, 'failed.txt').getByTitle('重新分析').click();
+  await row(page, 'failed.txt').getByTitle('重新切题').click();
   await expect(page.getByText('已完成 3 个', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(/\/upload$/);
   expect(uploads).toBe(3);
@@ -42,6 +42,21 @@ test('批量简历保留各自分析状态，兼容历史重复响应，并按�
 });
 
 test('上传期间追加共用双并发队列，上传失败可单独重试', async ({ page }) => {
+  await page.addInitScript(() => {
+    const state = window as typeof window & { uploadStarts: number[] };
+    state.uploadStarts = [];
+    const originalOpen = XMLHttpRequest.prototype.open;
+    const originalSend = XMLHttpRequest.prototype.send;
+    const uploadRequests = new WeakSet<XMLHttpRequest>();
+    XMLHttpRequest.prototype.open = function (method: string, url: string | URL, ...args: unknown[]) {
+      if (String(url).endsWith('/api/resumes/upload')) uploadRequests.add(this);
+      return (originalOpen as (...parameters: unknown[]) => void).apply(this, [method, url, ...args]);
+    } as typeof XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.send = function (...args) {
+      if (uploadRequests.has(this)) state.uploadStarts.push(performance.now());
+      return originalSend.apply(this, args);
+    };
+  });
   let active = 0;
   let maxActive = 0;
   let failedOnce = false;
@@ -79,19 +94,27 @@ test('上传期间追加共用双并发队列，上传失败可单独重试', as
     await expect(page.getByText('已完成 4 个', { exact: true })).toBeVisible();
     expect(starts.length).toBe(5);
     expect(maxActive).toBe(2);
-    for (let i = 1; i < starts.length; i++) expect(starts[i] - starts[i - 1]).toBeGreaterThanOrEqual(400);
+    const uploadStarts = await page.evaluate(() => (window as typeof window & { uploadStarts: number[] }).uploadStarts);
+    expect(uploadStarts).toHaveLength(5);
+    for (let i = 1; i < uploadStarts.length; i++) expect(uploadStarts[i] - uploadStarts[i - 1]).toBeGreaterThanOrEqual(400);
   } finally {
     release();
   }
 });
 
-test('简历校验 10MB、格式和空文件，连续选择最多 10 个', async ({ page }) => {
+test('试卷校验 50MB、格式和空文件，连续选择最多 10 个', async ({ page }) => {
+  test.setTimeout(60_000);
   await page.goto('/upload');
-  await page.locator('input[type=file]').setInputFiles([
-    { ...file('large.txt'), buffer: Buffer.alloc(10 * 1024 * 1024 + 1) },
-    file('unsupported.md'), { ...file('empty.txt'), buffer: Buffer.alloc(0) }, file('valid.txt'),
-  ]);
-  await expect(page.getByText(/large.txt（文件超过 10MB）/)).toBeVisible();
+  await page.locator('input[type=file]').evaluate((input: HTMLInputElement) => {
+    const files = new DataTransfer();
+    files.items.add(new File([new Uint8Array(50 * 1024 * 1024 + 1)], 'large.txt'));
+    files.items.add(new File(['unsupported'], 'unsupported.md'));
+    files.items.add(new File([], 'empty.txt'));
+    files.items.add(new File([new Uint8Array(50 * 1024 * 1024)], 'valid.txt'));
+    input.files = files.files;
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  await expect(page.getByText(/large.txt（文件超过 50MB）/)).toBeVisible();
   await expect(page.getByText(/unsupported.md（仅支持/)).toBeVisible();
   await expect(page.getByText(/empty.txt（文件为空）/)).toBeVisible();
   await expect(page.getByRole('heading', { name: '文件列表（1/10）' })).toBeVisible();
@@ -101,7 +124,7 @@ test('简历校验 10MB、格式和空文件，连续选择最多 10 个', async
   await expect(page.getByText('9.txt（单批最多 10 个文件）')).toBeVisible();
 });
 
-test('慢分析查询不阻塞其他简历，失败原因来自详情接口', async ({ page }) => {
+test('慢切题查询不阻塞其他试卷，失败原因来自详情接口', async ({ page }) => {
   let uploads = 0;
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -118,7 +141,7 @@ test('慢分析查询不阻塞其他简历，失败原因来自详情接口', as
     await page.locator('input[type=file]').setInputFiles([file('slow.txt'), file('failed.txt')]);
     await page.getByRole('button', { name: '加入上传队列 2 个文件' }).click();
     await expect(row(page, 'failed.txt')).toContainText('分析服务暂时不可用');
-    await expect(row(page, 'slow.txt')).toContainText('等待分析');
+    await expect(row(page, 'slow.txt')).toContainText('等待切题');
     release();
     await expect(row(page, 'slow.txt')).toContainText('已完成');
   } finally {
@@ -144,22 +167,22 @@ test('已有历史分析时仍尊重当前处理状态，重新分析失败可�
   await page.locator('input[type=file]').setInputFiles(file('history.txt'));
   await page.getByRole('button', { name: '加入上传队列 1 个文件' }).click();
   await expect(row(page, 'history.txt')).toContainText('当前分析失败');
-  await row(page, 'history.txt').getByTitle('重新分析').click();
+  await row(page, 'history.txt').getByTitle('重新切题').click();
   await expect(row(page, 'history.txt')).toContainText('请稍后再试');
-  await row(page, 'history.txt').getByTitle('重新分析').click();
+  await row(page, 'history.txt').getByTitle('重新切题').click();
   await expect(row(page, 'history.txt')).toContainText('已完成');
 });
 
-test('简历支持键盘选择和多文件拖拽', async ({ page }) => {
+test('试卷支持键盘选择和多文件拖拽', async ({ page }) => {
   await page.goto('/upload');
-  await page.getByLabel('选择简历文件').focus();
+  await page.getByLabel('选择试卷文件').focus();
   const chooser = page.waitForEvent('filechooser');
   await page.keyboard.press('Enter');
   await (await chooser).setFiles(file('keyboard.txt'));
   const dataTransfer = await page.evaluateHandle(() => {
     const data = new DataTransfer();
-    data.items.add(new File(['简历一'], 'drag-1.txt', { type: 'text/plain' }));
-    data.items.add(new File(['简历二'], 'drag-2.txt', { type: 'text/plain' }));
+    data.items.add(new File(['试卷一'], 'drag-1.txt', { type: 'text/plain' }));
+    data.items.add(new File(['试卷二'], 'drag-2.txt', { type: 'text/plain' }));
     return data;
   });
   await page.locator('label').filter({ has: page.locator('input[type=file]') })

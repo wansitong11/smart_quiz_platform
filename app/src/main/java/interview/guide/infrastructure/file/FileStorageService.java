@@ -115,6 +115,30 @@ public class FileStorageService {
         return String.format("papers/%d/pages/%d-%s.jpg", paperId, pageNo, suffix);
     }
 
+    /** Upload a page image namespaced by task and attempt so old-attempt objects are never reused or deleted. */
+    public String uploadPageImage(Long paperId, int pageNo, String taskId, String attemptId, byte[] jpeg) {
+        String fileKey = pageImageKey(paperId, pageNo, taskId, attemptId);
+        try {
+            PutObjectRequest putRequest = PutObjectRequest.builder()
+                .bucket(storageConfig.getBucket())
+                .key(fileKey)
+                .contentType("image/jpeg")
+                .contentLength((long) jpeg.length)
+                .build();
+            s3Client.putObject(putRequest, RequestBody.fromBytes(jpeg));
+            return fileKey;
+        } catch (S3Exception e) {
+            log.error("Upload page image failed: paperId={}, pageNo={}, taskId={}, attemptId={}, error={}",
+                paperId, pageNo, taskId, attemptId, e.getMessage(), e);
+            throw new BusinessException(ErrorCode.STORAGE_UPLOAD_FAILED, "Page image storage failed");
+        }
+    }
+
+    public String pageImageKey(Long paperId, int pageNo, String taskId, String attemptId) {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        return String.format("papers/%d/pages/%s/%s/%d-%s.jpg", paperId, taskId, attemptId, pageNo, suffix);
+    }
+
     public void deleteIfExists(String fileKey) {
         deleteFile(fileKey);
     }

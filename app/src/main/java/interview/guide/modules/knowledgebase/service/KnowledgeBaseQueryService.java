@@ -3,7 +3,6 @@ package interview.guide.modules.knowledgebase.service;
 import interview.guide.common.ai.AiCallContextHolder;
 import interview.guide.common.ai.AiCallContextHolder.AiCallContext;
 import interview.guide.common.ai.LlmProviderRegistry;
-import interview.guide.common.ai.PromptSecurityConstants;
 import interview.guide.common.ai.AiErrorMessages;
 import interview.guide.common.log.ErrorLogSanitizer;
 import interview.guide.modules.knowledgebase.metrics.RagMetrics;
@@ -30,7 +29,6 @@ import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
-import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.document.Document;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Service;
@@ -42,7 +40,6 @@ import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -71,9 +68,7 @@ public class KnowledgeBaseQueryService {
     private final KnowledgeBaseVectorService vectorService;
     private final KnowledgeBaseListService listService;
     private final KnowledgeBaseCountService countService;
-    private final PromptTemplate systemPromptTemplate;
-    private final PromptTemplate userPromptTemplate;
-    private final PromptTemplate rewritePromptTemplate;
+    private final RagPromptRenderer prompts;
     private final boolean rewriteEnabled;
     private final boolean mergeOriginalQuery;
     private final int shortQueryLength;
@@ -88,8 +83,6 @@ public class KnowledgeBaseQueryService {
     private final double relevanceMinScore;
     private final double relevanceMaxScoreDrop;
     private final boolean citeSources;
-    private final PromptTemplate agentSystemPromptTemplate;
-    private final PromptTemplate agentUserPromptTemplate;
     private final boolean toolsEnabled;
     private final ConversationHistoryReader historyReader;
     private final RagQueryTraceService traceService;
@@ -100,7 +93,6 @@ public class KnowledgeBaseQueryService {
     private final RagContextAssembler contextAssembler;
     private final KnowledgeBaseQueryProperties queryProperties;
     private final RagEvidenceReviewService evidenceReviewService;
-    private final String citationInstruction;
 
     private static final String CONTEXT_TOO_LONG = "资料片段过长，当前无法完整提供上下文，请缩小检索范围或拆分资料。";
 
@@ -161,7 +153,7 @@ public class KnowledgeBaseQueryService {
     }
 
     private String citationInstruction(RagEvidenceSession session) {
-        return session != null && citeSources ? "\n" + citationInstruction : "";
+        return prompts.citationInstruction(session != null && citeSources);
     }
 
     private String reviewedSuffix(String answer, RagEvidenceSession session) {
@@ -225,20 +217,7 @@ public class KnowledgeBaseQueryService {
         this.contextAssembler = contextAssembler;
         this.queryProperties = queryProperties;
         this.evidenceReviewService = evidenceReviewService;
-        this.citationInstruction = resourceLoader.getResource("classpath:prompts/knowledgebase-evidence-citations.st")
-            .getContentAsString(StandardCharsets.UTF_8);
-        this.systemPromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getSystemPromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
-        this.userPromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getUserPromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
-        this.rewritePromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getRewritePromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
+        this.prompts = new RagPromptRenderer(queryProperties, resourceLoader);
         this.rewriteEnabled = queryProperties.getRewrite().isEnabled();
         this.mergeOriginalQuery = queryProperties.getSearch().isMergeOriginalQuery();
         this.shortQueryLength = queryProperties.getSearch().getShortQueryLength();
@@ -258,14 +237,6 @@ public class KnowledgeBaseQueryService {
         this.knowledgeSearchTool = knowledgeSearchTool;
         this.conversationHistoryTool = conversationHistoryTool;
         this.toolsEnabled = queryProperties.getTools().isEnabled();
-        this.agentSystemPromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getTools().getAgentSystemPromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
-        this.agentUserPromptTemplate = new PromptTemplate(
-            resourceLoader.getResource(queryProperties.getTools().getAgentUserPromptPath())
-                .getContentAsString(StandardCharsets.UTF_8)
-        );
     }
 
     private ChatClient getChatClient() {
@@ -404,18 +375,14 @@ public class KnowledgeBaseQueryService {
      * 构建系统提示词
      */
     private String buildSystemPrompt() {
-        return systemPromptTemplate.render()
-            + PromptSecurityConstants.ANTI_INJECTION_INSTRUCTION;
+        return prompts.system();
     }
 
     /**
      * 构建用户提示词
      */
     private String buildUserPrompt(String context, String question) {
-        Map<String, Object> variables = new HashMap<>();
-        variables.put("context", context);
-        variables.put("question", question);
-        return userPromptTemplate.render(variables);
+        return prompts.user(context, question);
     }
 
     /**
@@ -660,11 +627,8 @@ public class KnowledgeBaseQueryService {
                 context = relevantDocs.stream().map(Document::getText).collect(Collectors.joining("\n\n---\n\n"));
             }
 
-            String systemPrompt = agentSystemPromptTemplate.render(Map.of()) + citationInstruction(evidence);
-            Map<String, Object> variables = new HashMap<>();
-            variables.put("context", context);
-            variables.put("question", normalized);
-            String userPrompt = agentUserPromptTemplate.render(variables);
+            String systemPrompt = prompts.agentSystem() + citationInstruction(evidence);
+            String userPrompt = prompts.agentUser(context, normalized);
 
             ChatClient chatClient = toolsEnabled
                 ? llmProviderRegistry.getAgentChatClient(llmProvider)
@@ -696,7 +660,7 @@ public class KnowledgeBaseQueryService {
             AtomicBoolean hardFailed = new AtomicBoolean(false);
             // lambda 需要 effectively final：把预检索结果固定下来
             // 降级用的普通提示词：保留「对话类问题依据对话记录回答」的例外，但不含工具契约
-            String fallbackSystemPrompt = systemPromptTemplate.render(Map.of()) + citationInstruction(evidence);
+            String fallbackSystemPrompt = prompts.fallbackSystem() + citationInstruction(evidence);
 
             Flux<String> answerStream = normalizeStreamOutput(responseFlux)
                 .handle((String chunk, SynchronousSink<String> sink) -> {
@@ -1505,10 +1469,7 @@ public class KnowledgeBaseQueryService {
             return question;
         }
         try {
-            Map<String, Object> variables = new HashMap<>();
-            variables.put("question", question);
-            variables.put("history", formatHistoryForRewrite(history));
-            String rewritePrompt = rewritePromptTemplate.render(variables);
+            String rewritePrompt = prompts.rewrite(question, formatHistoryForRewrite(history));
             String rewritten = getChatClient().prompt()
                 .user(rewritePrompt)
                 .call()

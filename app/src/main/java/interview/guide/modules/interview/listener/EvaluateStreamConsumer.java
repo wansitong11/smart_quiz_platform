@@ -67,11 +67,7 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
         this.finishService = finishService;
     }
 
-    record EvaluatePayload(String sessionId, String attemptId) {
-        EvaluatePayload(String sessionId) {
-            this(sessionId, UUID.randomUUID().toString());
-        }
-    }
+    record EvaluatePayload(String sessionId, String taskId, String attemptId) {}
 
     @Override
     protected String taskDisplayName() {
@@ -106,11 +102,12 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
     @Override
     protected EvaluatePayload parsePayload(StreamMessageId messageId, Map<String, String> data) {
         String sessionId = data.get(AsyncTaskStreamConstants.FIELD_SESSION_ID);
-        if (sessionId == null) {
+        String taskId = data.get("evaluateTaskId");
+        if (sessionId == null || taskId == null || taskId.isBlank()) {
             log.warn("消息格式错误，跳过: messageId={}", messageId);
             return null;
         }
-        return new EvaluatePayload(sessionId, UUID.randomUUID().toString());
+        return new EvaluatePayload(sessionId, taskId, UUID.randomUUID().toString());
     }
 
     @Override
@@ -132,8 +129,8 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
 
     @Override
     protected boolean tryMarkProcessing(EvaluatePayload payload) {
-        return sessionRepository.tryMarkEvaluateProcessing(
-            payload.sessionId(), payload.attemptId(), LocalDateTime.now()) == 1;
+        return sessionRepository.claimEvaluateTask(
+            payload.sessionId(), payload.taskId(), payload.attemptId(), LocalDateTime.now()) == 1;
     }
 
     @Override
@@ -212,6 +209,7 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
         try {
             Map<String, String> message = new LinkedHashMap<>();
             message.put(AsyncTaskStreamConstants.FIELD_SESSION_ID, sessionId);
+            message.put("evaluateTaskId", payload.taskId());
             message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(retryCount));
             message.putAll(aiContextMessageFields());
 
@@ -224,8 +222,6 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
 
         } catch (Exception e) {
             log.error("重试入队失败: sessionId={}, error={}", sessionId, e.getMessage(), e);
-            sessionRepository.failEvaluateIfPending(
-                sessionId, truncateError("重试入队失败: " + e.getMessage()));
         }
     }
 

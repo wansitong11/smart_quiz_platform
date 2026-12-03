@@ -13,6 +13,7 @@ import interview.guide.common.constant.CommonConstants.InterviewDefaults;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
+import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.infrastructure.redis.InterviewSessionCache.CachedSession;
 import interview.guide.infrastructure.redis.RedisService;
@@ -68,6 +69,8 @@ public class InterviewSessionService implements PracticeSessionPort {
     private final QuestionGenerationTaskPort questionGenProducer;
     private final RedisService redisService;
     private final AiCostControl aiCostControl;
+    private final TransactionalExecutor transactionalExecutor;
+    private final EvaluationSubmissionService evaluationSubmissionService;
 
     /**
      * 创建新的面试会话
@@ -621,6 +624,8 @@ public class InterviewSessionService implements PracticeSessionPort {
                                         InterviewQuestionDTO question, int newIndex,
                                         SessionStatus newStatus) {
         try {
+            transactionalExecutor.run(() -> {
+            evaluationSubmissionService.lockForSubmission(request.sessionId());
             persistenceService.saveAnswer(
                 request.sessionId(), index,
                 question.question(), question.category(),
@@ -631,6 +636,10 @@ public class InterviewSessionService implements PracticeSessionPort {
                 newStatus == SessionStatus.COMPLETED
                     ? PracticeSessionEntity.SessionStatus.COMPLETED
                     : PracticeSessionEntity.SessionStatus.IN_PROGRESS);
+            if (newStatus == SessionStatus.COMPLETED) {
+                evaluationSubmissionService.prepare(request.sessionId());
+            }
+            });
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
@@ -642,10 +651,6 @@ public class InterviewSessionService implements PracticeSessionPort {
     }
 
     private void enqueueEvaluationTask(String sessionId) {
-        if (!persistenceService.tryMarkEvaluatePendingIfIdle(sessionId)) {
-            log.info("会话 {} 批改任务已在处理中或已完成，跳过重复入队", sessionId);
-            return;
-        }
         evaluateStreamProducer.sendEvaluateTask(sessionId);
         log.info("会话 {} 已完成所有问题，评估任务已入队", sessionId);
     }
@@ -702,7 +707,11 @@ public class InterviewSessionService implements PracticeSessionPort {
             questions.set(index, question.withAnswer(answerText));
         });
 
-        persistenceService.saveWholePaperAnswers(sessionId, questions, submissions);
+        transactionalExecutor.run(() -> {
+            evaluationSubmissionService.lockForSubmission(sessionId);
+            persistenceService.saveWholePaperAnswers(sessionId, questions, submissions);
+            evaluationSubmissionService.prepare(sessionId);
+        });
         sessionCache.updateQuestions(sessionId, questions);
         sessionCache.updateCurrentIndex(sessionId, questions.size());
         sessionCache.updateSessionStatus(sessionId, SessionStatus.COMPLETED);
@@ -829,18 +838,14 @@ public class InterviewSessionService implements PracticeSessionPort {
             throw new BusinessException(ErrorCode.INTERVIEW_ALREADY_COMPLETED);
         }
 
-        // 更新 Redis 缓存
-        sessionCache.updateSessionStatus(sessionId, SessionStatus.COMPLETED);
-
-        // 更新数据库状态
-        try {
+        transactionalExecutor.run(() -> {
+            evaluationSubmissionService.lockForSubmission(sessionId);
             persistenceService.updateSessionStatus(sessionId,
                 PracticeSessionEntity.SessionStatus.COMPLETED);
-            // 设置评估状态为 PENDING
-            persistenceService.updateEvaluateStatus(sessionId, AsyncTaskStatus.PENDING, null);
-        } catch (Exception e) {
-            log.warn("更新会话状态失败: {}", e.getMessage());
-        }
+            evaluationSubmissionService.prepare(sessionId);
+        });
+
+        sessionCache.updateSessionStatus(sessionId, SessionStatus.COMPLETED);
 
         // 发送评估任务到 Redis Stream
         evaluateStreamProducer.sendEvaluateTask(sessionId);

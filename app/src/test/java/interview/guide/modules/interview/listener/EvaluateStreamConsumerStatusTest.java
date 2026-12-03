@@ -64,14 +64,14 @@ class EvaluateStreamConsumerStatusTest {
   @Test
   @DisplayName("只有 PENDING 转 PROCESSING 成功才执行批改")
   void claimsOnlyPendingTask() {
-    when(sessionRepository.tryMarkEvaluateProcessing(
-        eq("session-1"), anyString(), any(LocalDateTime.class))).thenReturn(1);
-    when(sessionRepository.tryMarkEvaluateProcessing(
-        eq("session-2"), anyString(), any(LocalDateTime.class))).thenReturn(0);
+    when(sessionRepository.claimEvaluateTask(
+        eq("session-1"), eq("task"), anyString(), any(LocalDateTime.class))).thenReturn(1);
+    when(sessionRepository.claimEvaluateTask(
+        eq("session-2"), eq("task"), anyString(), any(LocalDateTime.class))).thenReturn(0);
 
-    assertThat(consumer.tryMarkProcessing(new EvaluateStreamConsumer.EvaluatePayload("session-1")))
+    assertThat(consumer.tryMarkProcessing(new EvaluateStreamConsumer.EvaluatePayload("session-1", "task", "attempt")))
         .isTrue();
-    assertThat(consumer.tryMarkProcessing(new EvaluateStreamConsumer.EvaluatePayload("session-2")))
+    assertThat(consumer.tryMarkProcessing(new EvaluateStreamConsumer.EvaluatePayload("session-2", "task", "attempt")))
         .isFalse();
   }
 
@@ -79,7 +79,7 @@ class EvaluateStreamConsumerStatusTest {
   @DisplayName("完成、失败和重试都使用条件状态更新")
   void usesConditionalTerminalUpdates() {
     EvaluateStreamConsumer.EvaluatePayload payload =
-        new EvaluateStreamConsumer.EvaluatePayload("session-1");
+        new EvaluateStreamConsumer.EvaluatePayload("session-1", "task", "attempt");
 
     consumer.markCompleted(payload);
     consumer.markFailed(payload, "失败");

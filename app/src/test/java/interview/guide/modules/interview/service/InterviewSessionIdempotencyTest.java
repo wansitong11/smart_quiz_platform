@@ -1,5 +1,8 @@
 package interview.guide.modules.interview.service;
 
+import interview.guide.common.transaction.TransactionalExecutor;
+import interview.guide.modules.practice.service.EvaluationSubmissionService;
+
 import interview.guide.modules.practice.service.InterviewSessionService;
 
 import interview.guide.modules.practice.service.InterviewPersistenceService;
@@ -68,7 +71,9 @@ class InterviewSessionIdempotencyTest {
         evaluateStreamProducer,
         questionGenStreamProducer,
         redisService,
-        aiCostControl
+        aiCostControl,
+        new TransactionalExecutor(),
+        org.mockito.Mockito.mock(EvaluationSubmissionService.class)
     );
     when(redisService.executeWithLock(anyString(), anyLong(), anyLong(), any(), any()))
         .thenAnswer(invocation -> {

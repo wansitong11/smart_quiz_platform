@@ -269,6 +269,17 @@ public interface InterviewSessionRepository extends JpaRepository<PracticeSessio
 
     @Transactional
     @Modifying
+    @Query("UPDATE PracticeSessionEntity s SET s.evaluateStatus = 'PROCESSING', "
+        + "s.evaluateAttemptId = :attemptId, s.evaluateHeartbeatAt = :now, "
+        + "s.evaluateError = null WHERE s.sessionId = :sessionId "
+        + "AND s.evaluateTaskId = :taskId AND s.evaluateStatus = 'PENDING'")
+    int claimEvaluateTask(@Param("sessionId") String sessionId,
+                          @Param("taskId") String taskId,
+                          @Param("attemptId") String attemptId,
+                          @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
     @Query("UPDATE PracticeSessionEntity s SET s.evaluateHeartbeatAt = :now "
         + "WHERE s.sessionId = :sessionId AND s.evaluateStatus = 'PROCESSING' "
         + "AND s.evaluateAttemptId = :attemptId")
@@ -277,6 +288,7 @@ public interface InterviewSessionRepository extends JpaRepository<PracticeSessio
                                     @Param("now") LocalDateTime now);
 
     @Query("SELECT s FROM PracticeSessionEntity s WHERE s.evaluateStatus = 'PROCESSING' "
+        + "AND s.evaluateTaskId IS NOT NULL "
         + "AND (s.evaluateHeartbeatAt IS NULL OR s.evaluateHeartbeatAt < :threshold) "
         + "ORDER BY s.evaluateHeartbeatAt ASC")
     List<PracticeSessionEntity> findStaleEvaluateProcessing(
@@ -287,6 +299,7 @@ public interface InterviewSessionRepository extends JpaRepository<PracticeSessio
     @Query("UPDATE PracticeSessionEntity s SET s.evaluateStatus = 'PENDING', "
         + "s.evaluateAttemptId = null WHERE s.sessionId = :sessionId "
         + "AND s.evaluateStatus = 'PROCESSING' "
+        + "AND s.evaluateTaskId IS NOT NULL "
         + "AND (s.evaluateHeartbeatAt IS NULL OR s.evaluateHeartbeatAt < :threshold)")
     int resetStaleEvaluateProcessing(@Param("sessionId") String sessionId,
                                      @Param("threshold") LocalDateTime threshold);

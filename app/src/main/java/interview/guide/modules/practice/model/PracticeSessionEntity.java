@@ -113,6 +113,9 @@ public class PracticeSessionEntity {
     @Column(length = 500)
     private String evaluateError;
 
+    @Column(name = "evaluate_task_id", length = 36)
+    private String evaluateTaskId;
+
     // 批改执行代次与心跳，用于识别崩溃后永久 PROCESSING
     @Column(name = "evaluate_attempt_id", length = 36)
     private String evaluateAttemptId;
@@ -326,6 +329,14 @@ public class PracticeSessionEntity {
 
     public void setEvaluateError(String evaluateError) {
         this.evaluateError = evaluateError;
+    }
+
+    public String getEvaluateTaskId() {
+        return evaluateTaskId;
+    }
+
+    public void setEvaluateTaskId(String evaluateTaskId) {
+        this.evaluateTaskId = evaluateTaskId;
     }
 
     public String getLlmProvider() {

@@ -1,7 +1,7 @@
 package interview.guide.modules.interview.model;
 
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.Setter;

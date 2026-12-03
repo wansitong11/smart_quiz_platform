@@ -7,7 +7,7 @@ import interview.guide.modules.interview.model.PaperTree;
 import interview.guide.modules.interview.model.PracticeSessionEntity;
 import interview.guide.modules.interview.repository.InterviewAnswerRepository;
 import interview.guide.modules.interview.repository.InterviewSessionRepository;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

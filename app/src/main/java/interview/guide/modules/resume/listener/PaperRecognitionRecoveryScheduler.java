@@ -1,8 +1,8 @@
 package interview.guide.modules.resume.listener;
 
 import interview.guide.common.async.recovery.PaperRecognitionRecoveryProperties;
-import interview.guide.modules.resume.model.PracticePaperEntity;
-import interview.guide.modules.resume.model.RecognitionStatus;
+import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.log.PaperFlowLog;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import interview.guide.modules.resume.service.PaperPageRecognitionProcessor;

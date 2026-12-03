@@ -1,4 +1,4 @@
-package interview.guide.modules.resume.model;
+package interview.guide.modules.practice.model;
 
 /**
  * 图片 / 扫描件识别状态（与切题的 analysis_status 分开存）。

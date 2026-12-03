@@ -15,7 +15,7 @@ import interview.guide.modules.interview.model.PaperTree;
 import interview.guide.modules.interview.model.PracticeSessionEntity;
 import interview.guide.modules.interview.service.InterviewPersistenceService;
 import interview.guide.modules.interview.service.InterviewSessionService;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -136,7 +136,7 @@ class PaperAttemptServiceTest {
 
   private PracticePaperEntity readyPaper() {
     PracticePaperEntity paper = new PracticePaperEntity();
-    paper.setRecognitionStatus(interview.guide.modules.resume.model.RecognitionStatus.READY);
+    paper.setRecognitionStatus(interview.guide.modules.practice.model.RecognitionStatus.READY);
     paper.setAnalysisStatus(interview.guide.common.model.AsyncTaskStatus.COMPLETED);
     paper.setContentRevision(CURRENT_CONTENT_REVISION);
     return paper;
@@ -327,7 +327,7 @@ class PaperAttemptServiceTest {
   @DisplayName("识别或切题未完成时拒绝开始作答")
   void rejectsPaperStillBeingProcessed() {
     PracticePaperEntity paper = readyPaper();
-    paper.setRecognitionStatus(interview.guide.modules.resume.model.RecognitionStatus.PROCESSING);
+    paper.setRecognitionStatus(interview.guide.modules.practice.model.RecognitionStatus.PROCESSING);
     when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(paper));
 
     assertThatThrownBy(() -> service.startAttempt(PAPER_ID))

@@ -1,6 +1,6 @@
 package interview.guide.modules.resume.repository;
 
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import java.util.List;
@@ -255,7 +255,7 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Query("SELECT r FROM PracticePaperEntity r WHERE r.recognitionStatus = :status "
         + "AND r.recognitionUpdatedAt < :threshold ORDER BY r.recognitionUpdatedAt ASC")
     List<PracticePaperEntity> findStaleByRecognitionStatus(
-        @Param("status") interview.guide.modules.resume.model.RecognitionStatus status,
+        @Param("status") interview.guide.modules.practice.model.RecognitionStatus status,
         @Param("threshold") LocalDateTime threshold,
         Pageable pageable);
 

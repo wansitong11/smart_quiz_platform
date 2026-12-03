@@ -19,7 +19,7 @@ import interview.guide.modules.interview.model.PracticeAnswerEntity;
 import interview.guide.modules.interview.model.PracticeSessionEntity;
 import interview.guide.modules.interview.model.PaperNode;
 import interview.guide.modules.interview.model.PaperTree;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;

@@ -10,7 +10,7 @@ import interview.guide.common.ai.AiFeature;
 import interview.guide.common.result.Result;
 import interview.guide.modules.resume.model.PaperRecognitionDTO;
 import interview.guide.modules.resume.model.PaperUploadResult;
-import interview.guide.modules.resume.model.RecognitionStatus;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.model.StructurePreviewDTO;
 import interview.guide.modules.resume.service.PaperRecognitionService;
 import io.swagger.v3.oas.annotations.tags.Tag;

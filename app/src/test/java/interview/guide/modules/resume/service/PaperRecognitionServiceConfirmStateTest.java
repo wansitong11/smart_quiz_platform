@@ -1,7 +1,7 @@
 package interview.guide.modules.resume.service;
 
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.resume.model.RecognitionStatus;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 

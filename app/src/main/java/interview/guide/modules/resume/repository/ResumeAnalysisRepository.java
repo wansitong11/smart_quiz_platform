@@ -1,7 +1,7 @@
 package interview.guide.modules.resume.repository;
 
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 

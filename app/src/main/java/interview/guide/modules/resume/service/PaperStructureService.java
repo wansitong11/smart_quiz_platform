@@ -23,7 +23,7 @@ import interview.guide.modules.resume.model.PageStatus;
 import interview.guide.modules.resume.model.PageAssetGeometry;
 import interview.guide.modules.resume.model.PaperAssetEntity;
 import interview.guide.modules.resume.model.PaperPageEntity;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.repository.PaperPageRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import interview.guide.modules.resume.service.BlockTreeDTO.BlockNodeDTO;

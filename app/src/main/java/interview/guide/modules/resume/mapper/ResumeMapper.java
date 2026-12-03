@@ -2,7 +2,7 @@ package interview.guide.modules.resume.mapper;
 
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.resume.model.ResumeListItemDTO;
 import org.mapstruct.*;
 

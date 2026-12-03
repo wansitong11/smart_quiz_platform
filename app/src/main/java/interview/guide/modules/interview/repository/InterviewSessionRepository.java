@@ -3,7 +3,7 @@ package interview.guide.modules.interview.repository;
 import interview.guide.modules.interview.model.PracticeSessionEntity;
 import interview.guide.modules.interview.model.PracticeSessionEntity.SessionStatus;
 import interview.guide.common.model.AsyncTaskStatus;
-import interview.guide.modules.resume.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticePaperEntity;
 import jakarta.persistence.LockModeType;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;

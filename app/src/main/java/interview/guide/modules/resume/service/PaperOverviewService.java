@@ -5,8 +5,8 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.modules.interview.model.PaperTree;
 import interview.guide.modules.resume.model.PaperOverviewDTO;
-import interview.guide.modules.resume.model.PracticePaperEntity;
-import interview.guide.modules.resume.model.RecognitionStatus;
+import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 

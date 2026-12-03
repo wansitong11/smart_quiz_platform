@@ -60,19 +60,18 @@ jobs:
           java-version: "25"
           cache: gradle
 
-      # GitHub Actions 的 services 不支持 command；MinIO 必须显式传 "server /data"，
-      # 因此用 docker run 启动，生命周期与一次性 runner 一致。
-      - name: Start MinIO
+      # minio/minio 已从 Docker Hub 下架；改用固定版本的 adobe/s3mock 提供 S3 兼容接口。
+      # HTTP 端口 9090 映射到宿主 9000，预建隔离桶 smart-quiz-it。
+      - name: Start S3Mock
         run: |
-          docker run -d --name minio-it -p 9000:9000 \
-            -e MINIO_ROOT_USER=itaccess \
-            -e MINIO_ROOT_PASSWORD=itsecret \
-            minio/minio server /data
+          docker run -d --name s3mock-it -p 9000:9090 \
+            -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=smart-quiz-it \
+            adobe/s3mock:5.2
 
-      - name: Wait for MinIO
+      - name: Wait for S3Mock
         run: |
           for i in $(seq 1 30); do
-            if curl -fsS http://localhost:9000/minio/health/live; then
+            if curl -fsS http://localhost:9000/favicon.ico; then
               exit 0
             fi
             sleep 1

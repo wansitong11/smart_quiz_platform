@@ -36,6 +36,24 @@ public class PaperAssetEntity {
   @Column(name = "page_no")
   private Integer pageNo;
 
+  @Column(name = "page_id")
+  private Long pageId;
+
+  @Column(name = "slot_key", length = 64)
+  private String slotKey;
+
+  @Column(name = "slot_snapshot_json", columnDefinition = "TEXT")
+  private String slotSnapshotJson;
+
+  @Column(name = "slot_unmatched", nullable = false)
+  private boolean slotUnmatched;
+
+  @Column(nullable = false, length = 16)
+  private String status = "ACTIVE";
+
+  @Column(name = "orphan_reason", length = 32)
+  private String orphanReason;
+
   @Column(name = "asset_key", nullable = false, length = 64)
   private String assetKey;
 

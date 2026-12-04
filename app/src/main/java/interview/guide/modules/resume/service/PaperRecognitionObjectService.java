@@ -30,14 +30,29 @@ public class PaperRecognitionObjectService {
     String prefix = "papers/" + paperId + "/recognition/" + taskId + "/" + attemptId
         + "/" + pageAttemptId;
     String key = storage.generateStorageKey(filename, prefix, digest);
-    transactions.runRequiresNew(() -> {
+    long epoch = transactions.callRequiresNew(() -> {
       requireCurrent(paperId, pageNo, taskId, attemptId, ownerId, pageAttemptId);
       jdbc.update("INSERT INTO paper_recognition_object_candidates "
               + "(object_key, paper_id, recognition_task_id, recognition_attempt_id, owner_id, "
               + "page_no, page_attempt_id, sha256, content_length, verified, state, upload_epoch, lease_until, created_at) "
-              + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, 'UPLOADING', 1, ?, ?)",
+              + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, FALSE, 'PREPARING', 0, NULL, ?) "
+              + "ON CONFLICT (object_key) DO NOTHING",
           key, paperId, taskId, attemptId, ownerId, pageNo, pageAttemptId, digest,
-          snapshot.length, LocalDateTime.now().plusMinutes(10), LocalDateTime.now());
+          snapshot.length, LocalDateTime.now());
+      int claimed = jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'UPLOADING', "
+              + "upload_epoch = upload_epoch + 1, lease_until = ? "
+              + "WHERE object_key = ? AND paper_id = ? AND recognition_task_id = ? "
+              + "AND recognition_attempt_id = ? AND owner_id = ? AND page_no = ? "
+              + "AND page_attempt_id = ? AND sha256 = ? AND content_length = ? "
+              + "AND state IN ('PREPARING', 'UPLOADING') "
+              + "AND (lease_until IS NULL OR lease_until < ?)",
+          LocalDateTime.now().plusMinutes(10), key, paperId, taskId, attemptId, ownerId,
+          pageNo, pageAttemptId, digest, snapshot.length, LocalDateTime.now());
+      if (claimed != 1) {
+        throw new BusinessException(ErrorCode.BAD_REQUEST, "识别素材候选正在由其他执行领取");
+      }
+      return jdbc.queryForObject("SELECT upload_epoch FROM paper_recognition_object_candidates WHERE object_key = ?",
+          Long.class, key);
     });
     storage.uploadBytesAtKey(key, snapshot, "image/jpeg", digest);
     transactions.runRequiresNew(() -> {
@@ -47,9 +62,9 @@ public class PaperRecognitionObjectService {
               + "WHERE object_key = ? AND paper_id = ? AND recognition_task_id = ? "
               + "AND recognition_attempt_id = ? AND owner_id = ? AND page_no = ? "
               + "AND page_attempt_id = ? AND sha256 = ? AND content_length = ? "
-              + "AND state = 'UPLOADING' AND upload_epoch = 1 AND lease_until > ?",
+              + "AND state = 'UPLOADING' AND upload_epoch = ? AND lease_until > ?",
           key, paperId, taskId, attemptId, ownerId, pageNo, pageAttemptId, digest, snapshot.length,
-          LocalDateTime.now());
+          epoch, LocalDateTime.now());
       if (updated != 1) {
         throw new BusinessException(ErrorCode.BAD_REQUEST, "识别素材候选校验失败");
       }

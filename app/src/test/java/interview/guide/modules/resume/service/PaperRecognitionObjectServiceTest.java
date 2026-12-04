@@ -21,6 +21,7 @@ import interview.guide.modules.resume.model.PageStatus;
 import interview.guide.modules.resume.repository.PaperPageRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import java.util.Optional;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
@@ -49,6 +50,9 @@ class PaperRecognitionObjectServiceTest {
       invocation.<Runnable>getArgument(0).run();
       return null;
     }).when(transactions).runRequiresNew(any(Runnable.class));
+    when(transactions.callRequiresNew(any())).thenAnswer(invocation ->
+        invocation.<Supplier<Long>>getArgument(0).get());
+    when(jdbc.queryForObject(anyString(), any(Class.class), any())).thenReturn(1L);
 
     assertThat(service.uploadAsset(1L, 2, "task", "attempt", 42L,
         "page-attempt", "figure.jpg", new byte[] {1})).isEqualTo("key");
@@ -69,6 +73,8 @@ class PaperRecognitionObjectServiceTest {
       invocation.<Runnable>getArgument(0).run();
       return null;
     }).when(transactions).runRequiresNew(any(Runnable.class));
+    when(transactions.callRequiresNew(any())).thenAnswer(invocation ->
+        invocation.<Supplier<Long>>getArgument(0).get());
 
     assertThatThrownBy(() -> service.uploadAsset(1L, 2, "task", "old", 42L,
         "page-attempt", "figure.jpg", new byte[] {1})).isInstanceOf(BusinessException.class);

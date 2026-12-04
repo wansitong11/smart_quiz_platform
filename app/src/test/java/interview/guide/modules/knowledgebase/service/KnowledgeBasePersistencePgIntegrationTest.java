@@ -120,13 +120,13 @@ class KnowledgeBasePersistencePgIntegrationTest {
   }
 
   @Test
-  @DisplayName("登记事务内清理失败整体回滚：jobId/attemptId/status 回到原值，本次临时向量不残留")
+  @DisplayName("登记事务内清理失败整体回滚：jobId/attemptId/status 回到原值，清理失败则临时向量不被清掉")
   void registrationRollsBackWhenCleanupFailsInsideTransaction() throws Exception {
     Long kbId = knowledgeBase(VectorStatus.PROCESSING, "attempt-current", "job-prev");
-    // 本次任务的临时向量：清理失败回滚后必须不残留
+    // 本次任务的临时向量：由测试事务外先写入，登记事务回滚不会动它，用来证明清理失败即未清理。
     String thisJob = id();
     insertTempVector(kbId, thisJob, "本次任务向量");
-    // 上一个任务遗留的孤儿临时向量：正常应在登记事务内被清掉
+    // 上一个任务遗留的孤儿临时向量：正常应在登记事务内被清掉，本次注入清理失败后应原样保留。
     insertTempVector(kbId, "job-prev", "上一任务孤儿");
 
     // 清理在事务内被调用并抛错：用委托真实 VectorRepository 的 mock 在 deleteOrphanTempVectors 注入失败
@@ -149,10 +149,10 @@ class KnowledgeBasePersistencePgIntegrationTest {
     assertThat(row.get("vector_job_id")).isEqualTo("job-prev");
     assertThat(row.get("vector_attempt_id")).isEqualTo("attempt-current");
     assertThat(row.get("vector_status")).isEqualTo("PROCESSING");
-    // 本次 job 的临时向量不残留（回滚后清理没生效，但本次 job 也未被登记，二者都不留）
+    // 清理在同一事务内被调用却抛错：临时向量清理未生效，本次与上一任务孤儿都仍在表里，
+    // 证明"清理确实执行但失败"，而不是被跳过或静默吞掉；同时 knowledge_bases 行三字段已回滚。
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
-        Long.class, thisJob)).isZero();
-    // 上一任务孤儿未被误删（清理回滚），仍在表里
+        Long.class, thisJob)).isEqualTo(1L);
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
         Long.class, "job-prev")).isEqualTo(1L);
     jdbc.update("DELETE FROM knowledge_bases WHERE id = ?", kbId);

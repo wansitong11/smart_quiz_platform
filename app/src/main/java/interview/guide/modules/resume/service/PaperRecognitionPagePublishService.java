@@ -139,12 +139,15 @@ public class PaperRecognitionPagePublishService {
       return false;
     }
     contentGuard.assertNoActiveAttempt(paperId);
+    var page = pages.findByPaperIdAndPageNo(paperId, pageNo)
+        .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "识别页不存在"));
     for (PaperAssetEntity asset : prepared) {
       if (!Objects.equals(asset.getPaperId(), paperId) || !Objects.equals(asset.getPageNo(), pageNo)
           || !Objects.equals(asset.getSourceAttemptId(), pageAttemptId)
           || asset.getStorageKey() == null || asset.getStorageKey().isBlank()) {
         throw new BusinessException(ErrorCode.BAD_REQUEST, "识别素材归属不匹配");
       }
+      asset.setPageId(page.getId());
     }
     Set<String> expectedKeys = prepared.stream().map(PaperAssetEntity::getStorageKey).collect(Collectors.toSet());
     List<String> verifiedKeys = jdbc.queryForList("SELECT object_key FROM paper_recognition_object_candidates "

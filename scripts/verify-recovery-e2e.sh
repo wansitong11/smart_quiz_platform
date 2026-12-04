@@ -1,0 +1,358 @@
+#!/usr/bin/env bash
+# 异步恢复端到端验收：真实终止 worker、重启消费者与恢复调度器。
+#
+# 覆盖的三件事：
+#   1) 原文件已上传到对象存储、但进程没来得及标记状态就被杀掉
+#      → 恢复调度器接管、校验对象、补投输入任务，整条链路只发布一份页面；
+#   2) 切题任务真实在途（消费者已领取、模型调用挂起）时 kill -9 应用进程
+#      → 重启后恢复调度器回收旧执行权并重跑，不产生重复会话、不残留孤儿会话；
+#   3) 再次重启不产生任何重复副作用（页面数、会话数、候选对象数都不变）。
+#
+# 明确不覆盖：切题的模型输出正确性。CI 内没有真实模型，模型地址指向本地黑洞端口，
+# 因此被杀的切题任务最终会以"模型不可用"收敛到 FAILED——E2E 校验的是
+# "被杀 → 恢复 → 不重复"，不是"模型答得对"。
+#
+# 用法（CI 内）：scripts/verify-recovery-e2e.sh
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+DB_NAME="${E2E_DB_NAME:-smart_quiz_e2e}"
+DB_USER="${E2E_DB_USER:-e2e}"
+DB_PASSWORD="${E2E_DB_PASSWORD:-e2e}"
+PG_PORT="${E2E_PG_PORT:-5433}"
+REDIS_PORT="${E2E_REDIS_PORT:-6380}"
+REDIS_DB="${E2E_REDIS_DB:-3}"
+S3_PORT="${E2E_S3_PORT:-9001}"
+S3_BUCKET="${E2E_S3_BUCKET:-smart-quiz-e2e}"
+APP_PORT="${E2E_APP_PORT:-18080}"
+LLM_PORT="${E2E_LLM_PORT:-18999}"
+OWNER_ID=4242
+WORK_DIR="${E2E_WORK_DIR:-$ROOT/build/recovery-e2e}"
+
+APP_PID=""
+BLACKHOLE_PID=""
+P1_ID=""
+P2_ID=""
+
+log() { printf '[e2e] %s\n' "$*"; }
+
+fail() {
+  printf '[e2e][FAIL] %s\n' "$*" >&2
+  dump_state
+  exit 1
+}
+
+pg_container() {
+  docker ps --filter "ancestor=pgvector/pgvector:pg16" -q | head -n 1
+}
+
+redis_container() {
+  docker ps --filter "ancestor=redis:7-alpine" -q | head -n 1
+}
+
+psql_q() {
+  docker exec -e PGPASSWORD="$DB_PASSWORD" "$(pg_container)" \
+    psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -tAc "$1"
+}
+
+redis_q() {
+  docker exec "$(redis_container)" redis-cli -n "$REDIS_DB" "$@"
+}
+
+# 轮询直到 SQL 结果等于期望值，超时直接失败（失败时打印最后一次实际值）。
+wait_sql() {
+  local sql="$1" expected="$2" timeout="$3" what="$4"
+  local deadline=$((SECONDS + timeout)) last=""
+  while (( SECONDS < deadline )); do
+    last="$(psql_q "$sql" 2>/dev/null | tr -d '[:space:]' || true)"
+    if [[ "$last" == "$expected" ]]; then
+      log "已就绪: $what = $expected"
+      return 0
+    fi
+    sleep 2
+  done
+  fail "等待超时: $what，期望 $expected，实际 ${last:-<空>}"
+}
+
+dump_state() {
+  log "---- 当前隔离库状态 ----"
+  psql_q "SELECT id, analysis_status, coalesce(analysis_attempt_id,''), input_status,
+                 input_upload_status, coalesce(input_task_id,''), analysis_recovery_count
+          FROM practice_papers ORDER BY id" 2>/dev/null || true
+  log "---- 应用进程 ----"
+  ps -ef | grep -E "java -jar|llm_blackhole" | grep -v grep || true
+}
+
+assert_eq() {
+  local actual="$1" expected="$2" what="$3"
+  if [[ "$actual" != "$expected" ]]; then
+    fail "$what 期望 $expected，实际 $actual"
+  fi
+  log "断言通过: $what = $actual"
+}
+
+assert_ge() {
+  local actual="$1" min="$2" what="$3"
+  if (( actual < min )); then
+    fail "$what 期望 >= $min，实际 $actual"
+  fi
+  log "断言通过: $what = $actual (>= $min)"
+}
+
+# ---------------------------------------------------------------- 隔离前置检查
+
+assert_isolated() {
+  local pg redis
+  pg="$(pg_container)"
+  [[ -n "$pg" ]] || fail "找不到本次作业的 PostgreSQL 容器"
+  redis="$(redis_container)"
+  [[ -n "$redis" ]] || fail "找不到本次作业的 Redis 容器"
+
+  assert_eq "$(psql_q 'SELECT current_database()')" "$DB_NAME" "当前数据库"
+  assert_eq "$(psql_q 'SELECT count(*) FROM pg_database WHERE datname = $$smart_quiz$$')" "0" \
+    "隔离容器内共享库 smart_quiz 的数量"
+
+  redis_q SET "e2e:probe" "ok" >/dev/null
+  assert_eq "$(docker exec "$redis" redis-cli -n 0 EXISTS e2e:probe)" "0" \
+    "Redis 0 号库未被本次作业写入"
+  redis_q DEL "e2e:probe" >/dev/null
+
+  curl -fsS "http://localhost:${S3_PORT}/${S3_BUCKET}" >/dev/null \
+    || fail "隔离桶 ${S3_BUCKET} 不可访问"
+  log "隔离前置检查通过: db=${DB_NAME} redis_db=${REDIS_DB} bucket=${S3_BUCKET}"
+}
+
+# ---------------------------------------------------------------- 应用生命周期
+
+start_app() {
+  local label="$1" logfile="$WORK_DIR/app-${label}.log"
+  : >"$logfile"
+  AI_BAILIAN_API_KEY="e2e-only-key" \
+  APP_AI_CONFIG_ENCRYPTION_KEY="e2e-only-provider-api-key-encryption-key" \
+  LOG_PATH="$WORK_DIR/logs-${label}" \
+  SERVER_PORT="$APP_PORT" \
+    java -jar "$JAR" \
+      --spring.config.additional-location="file:${ROOT}/scripts/e2e/" \
+      --spring.profiles.active=e2e \
+      >"$logfile" 2>&1 &
+  APP_PID=$!
+  log "应用已启动: label=$label pid=$APP_PID log=$logfile"
+}
+
+wait_ready() {
+  local deadline=$((SECONDS + 300))
+  while (( SECONDS < deadline )); do
+    if ! kill -0 "$APP_PID" 2>/dev/null; then
+      fail "应用进程在就绪前退出，日志见 $WORK_DIR"
+    fi
+    if curl -fsS "http://localhost:${APP_PORT}/actuator/health" 2>/dev/null | grep -q '"status":"UP"'; then
+      log "应用就绪: pid=$APP_PID"
+      return 0
+    fi
+    sleep 3
+  done
+  fail "应用启动超时"
+}
+
+# 真实终止：SIGKILL，不给任何优雅停机机会。
+kill_app() {
+  local label="$1"
+  [[ -n "$APP_PID" ]] || fail "没有可终止的应用进程"
+  log "kill -9 应用进程: pid=$APP_PID"
+  kill -9 "$APP_PID" 2>/dev/null || true
+  wait "$APP_PID" 2>/dev/null || true
+  sleep 1
+  if kill -0 "$APP_PID" 2>/dev/null; then
+    fail "kill -9 之后进程仍然存活"
+  fi
+  # 端口必须真正释放，否则下一次启动会撞端口。
+  local deadline=$((SECONDS + 60))
+  while (( SECONDS < deadline )); do
+    if ! curl -fsS --max-time 2 "http://localhost:${APP_PORT}/actuator/health" >/dev/null 2>&1; then
+      log "应用进程已确认退出: label=$label"
+      return 0
+    fi
+    sleep 1
+  done
+  fail "应用端口 ${APP_PORT} 未在 60 秒内释放"
+}
+
+start_blackhole() {
+  python3 "$ROOT/scripts/e2e/llm_blackhole.py" "$LLM_PORT" >"$WORK_DIR/blackhole.log" 2>&1 &
+  BLACKHOLE_PID=$!
+  local deadline=$((SECONDS + 30))
+  while (( SECONDS < deadline )); do
+    if (echo >"/dev/tcp/127.0.0.1/${LLM_PORT}") 2>/dev/null; then
+      log "模型黑洞端口已就绪: $LLM_PORT"
+      return 0
+    fi
+    sleep 1
+  done
+  fail "模型黑洞端口未就绪: $LLM_PORT"
+}
+
+stop_blackhole() {
+  [[ -n "$BLACKHOLE_PID" ]] || return 0
+  kill -9 "$BLACKHOLE_PID" 2>/dev/null || true
+  wait "$BLACKHOLE_PID" 2>/dev/null || true
+  BLACKHOLE_PID=""
+  log "模型黑洞端口已关闭：后续模型调用会立即失败，便于任务收敛"
+}
+
+# ---------------------------------------------------------------- 种子数据
+
+seed_data() {
+  local content_file="$WORK_DIR/e2e-original.txt"
+  mkdir -p "$WORK_DIR"
+  cat >"$content_file" <<'EOF'
+1. 请解释数据库索引的作用。
+2. 请说明事务的隔离级别有哪些。
+EOF
+  local sha size key
+  sha="$(sha256sum "$content_file" | cut -d' ' -f1)"
+  size="$(wc -c <"$content_file" | tr -d ' ')"
+
+  P1_ID="$(psql_q "INSERT INTO practice_papers
+      (file_hash, original_filename, uploaded_at, owner_id, source_type, recognition_status,
+       analysis_status, input_status, input_task_id, input_upload_attempt_id,
+       input_upload_status, input_updated_at, page_count)
+      VALUES ('e2e-upload-hash', 'e2e-original.txt', now(), $OWNER_ID, 'TEXT', 'NONE',
+              'COMPLETED', 'COMPLETED', 'e2e-task-upload', 'e2e-attempt-upload',
+              'UPLOAD_PREPARING', now() - interval '1 hour', 0)
+      RETURNING id")"
+  [[ -n "$P1_ID" ]] || fail "种子试卷 P1 创建失败"
+
+  key="papers/${P1_ID}/input/e2e-task-upload/originals/e2e-original.txt"
+  psql_q "INSERT INTO paper_input_files (paper_id, seq, storage_key, filename, content_type, size_bytes)
+           VALUES ($P1_ID, 1, '$key', 'e2e-original.txt', 'text/plain', $size);
+           INSERT INTO paper_input_object_candidates
+             (object_key, paper_id, input_task_id, attempt_id, sha256, content_length, verified, created_at)
+           VALUES ('$key', $P1_ID, 'e2e-task-upload', 'e2e-attempt-upload', '$sha', $size, false, now());" \
+    >/dev/null
+
+  # 对象已经落到存储里，但数据库还停在 UPLOAD_PREPARING —— 典型的"上传完但没标记就被杀"。
+  curl -fsS -X PUT --data-binary "@$content_file" \
+    "http://localhost:${S3_PORT}/${S3_BUCKET}/${key}" >/dev/null \
+    || fail "原始文件写入隔离桶失败"
+
+  P2_ID="$(psql_q "INSERT INTO practice_papers
+      (file_hash, original_filename, uploaded_at, owner_id, source_type, recognition_status,
+       analysis_status, analysis_task_id, analysis_updated_at, resume_text, input_status,
+       input_task_id, input_upload_status, page_count)
+      VALUES ('e2e-inflight-hash', 'e2e-inflight.txt', now(), $OWNER_ID, 'TEXT', 'READY',
+              'PENDING', 'e2e-task-inflight', now(), '1. 请解释数据库索引的作用。', 'COMPLETED',
+              'e2e-task-inflight', 'UPLOADED', 1)
+      RETURNING id")"
+  [[ -n "$P2_ID" ]] || fail "种子试卷 P2 创建失败"
+
+  psql_q "INSERT INTO paper_pages (paper_id, page_no, source, status, text_content, has_figure, attempt, updated_at)
+           VALUES ($P2_ID, 1, 'TEXT', 'READY', '1. 请解释数据库索引的作用。', false, 0, now());
+           INSERT INTO paper_input_routes (input_task_id, paper_id, downstream_type, created_at)
+           VALUES ('e2e-task-inflight', $P2_ID, 'EXTRACTION', now());" >/dev/null
+
+  log "种子数据就绪: P1=$P1_ID（上传未标记）, P2=$P2_ID（切题在途目标）"
+}
+
+# ---------------------------------------------------------------- 主流程
+
+main() {
+  mkdir -p "$WORK_DIR"
+  JAR="$(ls -1 "$ROOT"/app/build/libs/app-*.jar 2>/dev/null | grep -v -- '-plain.jar' | head -n 1 || true)"
+  [[ -n "$JAR" ]] || fail "找不到 app bootJar，请先执行 ./gradlew :app:bootJar"
+  log "使用构建产物: $JAR"
+
+  assert_isolated
+  seed_data
+  start_blackhole
+
+  # ---------- 第一次启动：跑通"上传恢复"，并让切题任务真正挂起 ----------
+  start_app "first"
+  wait_ready
+
+  wait_sql "SELECT input_upload_status FROM practice_papers WHERE id = $P1_ID" \
+    "UPLOADED" 120 "P1 原文件上传状态"
+  assert_eq "$(psql_q "SELECT count(*) FROM paper_input_object_candidates
+                    WHERE paper_id = $P1_ID AND verified")" "1" \
+    "P1 原文件候选校验通过数"
+
+  wait_sql "SELECT count(*) FROM paper_pages WHERE paper_id = $P1_ID" "1" 180 "P1 发布页数"
+  wait_sql "SELECT input_status FROM practice_papers WHERE id = $P1_ID" \
+    "COMPLETED" 120 "P1 输入链路状态"
+
+  wait_sql "SELECT analysis_status FROM practice_papers WHERE id = $P2_ID" \
+    "PROCESSING" 180 "P2 切题任务在途状态"
+  KILLED_ATTEMPT="$(psql_q "SELECT analysis_attempt_id FROM practice_papers WHERE id = $P2_ID")"
+  [[ -n "$KILLED_ATTEMPT" ]] || fail "P2 在途任务没有拿到执行权（attempt 为空）"
+  log "P2 在途执行权: attempt=$KILLED_ATTEMPT"
+
+  # ---------- 真实终止：SIGKILL ----------
+  kill_app "first"
+  assert_eq "$(psql_q "SELECT analysis_status FROM practice_papers WHERE id = $P2_ID")" \
+    "PROCESSING" "被 kill 后 P2 仍停在在途状态（未被错误回滚）"
+  assert_eq "$(psql_q "SELECT analysis_attempt_id FROM practice_papers WHERE id = $P2_ID")" \
+    "$KILLED_ATTEMPT" "被 kill 后 P2 的执行权保持不变"
+
+  # ---------- 第二次启动：恢复调度器回收在途任务 ----------
+  stop_blackhole
+  start_app "second"
+  wait_ready
+
+  wait_sql "SELECT analysis_status FROM practice_papers WHERE id = $P2_ID" \
+    "FAILED" 240 "P2 恢复后终态"
+  assert_eq "$(psql_q "SELECT coalesce(analysis_attempt_id,'') FROM practice_papers WHERE id = $P2_ID")" \
+    "" "P2 恢复后执行权已释放"
+  assert_ge "$(psql_q "SELECT analysis_recovery_count FROM practice_papers WHERE id = $P2_ID")" \
+    1 "P2 恢复调度器接管次数"
+  assert_eq "$(psql_q "SELECT count(*) FROM practice_sessions WHERE analysis_task_id = 'e2e-task-inflight'")" \
+    "0" "P2 产生的练习会话数（不得有孤儿/重复会话）"
+  assert_eq "$(psql_q "SELECT count(*) FROM paper_pages WHERE paper_id = $P2_ID")" \
+    "1" "P2 页数"
+
+  assert_eq "$(psql_q "SELECT count(*) FROM paper_pages WHERE paper_id = $P1_ID")" \
+    "1" "P1 页数（恢复与重跑都不得重复发布）"
+  assert_eq "$(psql_q "SELECT count(*) FROM paper_input_object_candidates WHERE paper_id = $P1_ID")" \
+    "1" "P1 原文件候选对象数"
+  assert_eq "$(psql_q "SELECT count(*) FROM practice_sessions WHERE analysis_task_id = 'e2e-task-upload'")" \
+    "0" "P1 产生的练习会话数"
+
+  # ---------- 第三次启动：重启本身不得产生任何重复副作用 ----------
+  RECOVERY_BEFORE="$(psql_q "SELECT analysis_recovery_count FROM practice_papers WHERE id = $P2_ID")"
+  kill_app "second"
+  start_app "third"
+  wait_ready
+  sleep 20
+
+  assert_eq "$(psql_q "SELECT count(*) FROM paper_pages WHERE paper_id = $P1_ID")" \
+    "1" "再次重启后 P1 页数"
+  assert_eq "$(psql_q "SELECT count(*) FROM paper_pages WHERE paper_id = $P2_ID")" \
+    "1" "再次重启后 P2 页数"
+  assert_eq "$(psql_q "SELECT count(*) FROM practice_sessions WHERE analysis_task_id IN
+                    ('e2e-task-upload', 'e2e-task-inflight')")" \
+    "0" "再次重启后产生的练习会话数"
+  assert_eq "$(psql_q "SELECT count(*) FROM paper_input_object_candidates WHERE paper_id = $P1_ID")" \
+    "1" "再次重启后 P1 原文件候选对象数"
+  assert_eq "$(psql_q "SELECT analysis_recovery_count FROM practice_papers WHERE id = $P2_ID")" \
+    "$RECOVERY_BEFORE" "再次重启后 P2 恢复次数（不得重复累加）"
+
+  kill_app "third"
+  stop_blackhole
+
+  log "==================== 恢复 E2E 证据 ===================="
+  psql_q "SELECT id AS paper,
+                  analysis_status,
+                  coalesce(analysis_error,'') AS error,
+                  analysis_recovery_count,
+                  input_status,
+                  input_upload_status,
+                  (SELECT count(*) FROM paper_pages p WHERE p.paper_id = practice_papers.id) AS pages,
+                  (SELECT count(*) FROM practice_sessions s WHERE s.analysis_task_id IN
+                     ('e2e-task-upload', 'e2e-task-inflight')) AS sessions
+           FROM practice_papers ORDER BY id" || true
+  log "======================================================="
+  log "全部断言通过：真实 kill -9 → 重启 → 恢复调度器接管，无重复副作用"
+}
+
+trap 'stop_blackhole' EXIT
+main

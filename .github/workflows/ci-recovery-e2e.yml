@@ -1,0 +1,110 @@
+name: CI Async recovery E2E
+
+# 异步恢复端到端验收：真实 kill -9 应用进程，再重启验证恢复调度器接管、消费者重连、
+# 不产生重复副作用。与 PostgreSQL 集成测试完全隔离：独立数据库、Redis 库、对象存储桶和端口。
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'app/**'
+      - 'scripts/**'
+      - '.github/workflows/ci-recovery-e2e.yml'
+  push:
+    branches: [main, master]
+    paths:
+      - 'app/**'
+      - 'scripts/**'
+      - '.github/workflows/ci-recovery-e2e.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-recovery-e2e-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  recovery-e2e:
+    name: Async recovery E2E (isolated)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: smart_quiz_e2e
+          POSTGRES_USER: e2e
+          POSTGRES_PASSWORD: e2e
+        ports:
+          - 5433:5432
+        options: >-
+          --health-cmd "pg_isready -U e2e -d smart_quiz_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6380:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      # 独立对象存储：端口 9001、桶 smart-quiz-e2e，与集成测试的 9000/smart-quiz-it 互不干扰。
+      - name: Start S3Mock
+        run: |
+          docker run -d --name s3mock-e2e -p 9001:9090 \
+            -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=smart-quiz-e2e \
+            adobe/s3mock:5.2
+
+      - name: Wait for S3Mock
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:9001/favicon.ico; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+
+      - name: Build application jar
+        run: ./gradlew :app:bootJar --no-daemon
+
+      - name: Run recovery E2E
+        env:
+          E2E_DB_NAME: smart_quiz_e2e
+          E2E_DB_USER: e2e
+          E2E_DB_PASSWORD: e2e
+          E2E_PG_PORT: "5433"
+          E2E_REDIS_PORT: "6380"
+          E2E_REDIS_DB: "3"
+          E2E_S3_PORT: "9001"
+          E2E_S3_BUCKET: smart-quiz-e2e
+          E2E_APP_PORT: "18080"
+          E2E_LLM_PORT: "18999"
+        run: bash scripts/verify-recovery-e2e.sh
+
+      - name: Upload E2E logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: recovery-e2e-logs
+          path: build/recovery-e2e
+          retention-days: 7
+          if-no-files-found: ignore

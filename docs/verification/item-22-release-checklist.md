@@ -8,14 +8,15 @@
 
 - [ ] item22 终审三项修复已合入 PR #7 头提交：向量化接管清理护栏（P1-1）、历史已完成试卷只读兼容（P1-2）、
       会话素材读取空用户判空（P2-2）。
-- [ ] PR #7 常规 CI（`CI` workflow）在头提交全绿：后端 `:app:test`、前端 6 组 Node 单测 + `pnpm build`、
+- [x] PR #7 常规 CI（`CI` workflow）在头提交 `bd69d05` 全绿：后端 `:app:test`、前端 6 组 Node 单测 + `pnpm build`、
       浏览器批量上传与语音连接。
-- [ ] PR #7 隔离 PostgreSQL CI（`CI PostgreSQL integration` workflow）在头提交全绿，且隔离任务实际执行数 > 0。
+- [x] PR #7 隔离 PostgreSQL CI（`CI PostgreSQL integration` workflow）在头提交 `bd69d05` 全绿，
+      隔离任务实际执行 27 项、0 跳过（证据见 `item-22-2026-12-04.md` 本轮 CI 证据节）。
 - [ ] 本轮新增/修改的隔离用例已在 CI 真实跑过并回填 `docs/verification/item-22-2026-12-04.md`：
       - `AsyncRecoveryFaultPostgresIntegrationTest`（含 H3 向量竞态、legacy 正例 + 五反例、历史扫描卷重试拒绝）；
       - `KnowledgeBasePersistencePgIntegrationTest`（登记事务清理回滚）；
       - 前端 `paperAnalysisAvailability` 单测（需在 CI 前端作业接入 `test:paper-analysis` 脚本后回填，见下）。
-- [ ] 失败清单已处置：无新增失败/跳过；未跑完不看结果等于没测。
+- [x] 失败清单已处置：`78e66f8` 隔离 CI 的 1 项 H3 断言污染已在 `bd69d05` 修复并复验；头提交无新增失败/跳过。
 
 ## 二、WIP / Draft 收口
 

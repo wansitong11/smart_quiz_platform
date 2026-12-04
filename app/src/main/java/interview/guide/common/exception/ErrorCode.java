@@ -53,6 +53,7 @@ public enum ErrorCode {
     STORAGE_UPLOAD_FAILED(4001, "文件上传失败"),
     STORAGE_DOWNLOAD_FAILED(4002, "文件下载失败"),
     STORAGE_DELETE_FAILED(4003, "文件删除失败"),
+    STORAGE_LIST_FAILED(4004, "文件列举失败"),
     
     // ========== 导出模块错误 5xxx ==========
     EXPORT_PDF_FAILED(5001, "PDF导出失败"),

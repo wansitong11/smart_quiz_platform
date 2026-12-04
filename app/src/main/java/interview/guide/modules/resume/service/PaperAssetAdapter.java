@@ -29,6 +29,11 @@ public class PaperAssetAdapter implements PaperAssetPort {
     return assetService.findAny(paperId, assetId).map(this::toRawAsset);
   }
 
+  @Override
+  public Optional<Asset> findForGrading(Long paperId, String assetId) {
+    return assetService.findAny(paperId, assetId).map(this::toAsset);
+  }
+
   private Asset toAsset(PaperAssetEntity asset) {
     if (asset.getStorageKey() == null) {
       throw new BusinessException(ErrorCode.NOT_FOUND, "题目图片不可用");

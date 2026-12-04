@@ -72,6 +72,12 @@ public class PaperAssetEntity {
   @Column(name = "storage_key", length = 500)
   private String storageKey;
 
+  @Column(name = "content_sha256", length = 64)
+  private String contentSha256;
+
+  @Column(name = "content_length")
+  private Long contentLength;
+
   /** 归一化坐标 [x,y,w,h]，JSON 数组。 */
   @Column(name = "rect_json", length = 200)
   private String rectJson;

@@ -14,6 +14,7 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -25,9 +26,11 @@ class PaperAssetServiceGenerationTest {
 
   private final PaperAssetRepository repository = mock(PaperAssetRepository.class);
   private final FileStorageService storageService = mock(FileStorageService.class);
+  private final PaperRecognitionObjectService recognitionObjects =
+      mock(PaperRecognitionObjectService.class);
   private final PaperAssetService service =
       new PaperAssetService(repository, storageService, mock(PaperInputObjectService.class),
-          mock(PaperRecognitionObjectService.class));
+          recognitionObjects, mock(PaperOptionTileWriteService.class));
 
   @Test
   @DisplayName("正常读取只查询活动素材，审计查询保留孤儿")
@@ -50,11 +53,9 @@ class PaperAssetServiceGenerationTest {
   @Test
   @DisplayName("不同识别代次生成不同 assetKey 且不覆盖旧资源")
   void differentAttemptsCreateDifferentAssetKeys() {
-    when(repository.findByPaperIdAndAssetKey(any(), anyString()))
-        .thenReturn(Optional.empty());
-    when(repository.save(any(PaperAssetEntity.class)))
-        .thenAnswer(invocation -> invocation.getArgument(0));
-    when(storageService.uploadBytes(any(), anyString(), anyString(), anyString()))
+    when(storageService.sha256Hex(any())).thenReturn("digest");
+    when(recognitionObjects.uploadAsset(any(), anyInt(),
+        anyString(), anyString(), any(), anyString(), anyString(), any()))
         .thenReturn("stored-key");
 
     DocAsset asset = new DocAsset(
@@ -63,9 +64,11 @@ class PaperAssetServiceGenerationTest {
         new double[] {0.1, 0.2, 0.8, 0.1}, 100, 20);
 
     PaperAssetService.PageAssetWriteResult first =
-        service.replacePageGeneration(1L, 1, List.of(asset), null, "attempt-one");
+        service.prepareRecognitionGeneration(1L, 1, List.of(asset), "task", "execution",
+            42L, "attempt-one");
     PaperAssetService.PageAssetWriteResult second =
-        service.replacePageGeneration(1L, 1, List.of(asset), null, "attempt-two");
+        service.prepareRecognitionGeneration(1L, 1, List.of(asset), "task", "execution",
+            42L, "attempt-two");
 
     assertThat(first.originalKeyToVersionedKey().get("p1a4"))
         .isEqualTo("p1a4@attemptone");
@@ -76,5 +79,27 @@ class PaperAssetServiceGenerationTest {
     assertThat(second.entities()).extracting(PaperAssetEntity::getSourceAttemptId)
         .containsExactly("attempt-two");
     verify(repository, never()).delete(any());
+    assertThat(first.entities()).extracting(PaperAssetEntity::getContentSha256)
+        .containsExactly("digest");
+    assertThat(first.entities()).extracting(PaperAssetEntity::getContentLength)
+        .containsExactly(3L);
+  }
+
+  @Test
+  @DisplayName("失败代次无法证明未发布时只报告不改行不删对象")
+  void attemptCleanupOnlyReports() {
+    PaperAssetEntity active = new PaperAssetEntity();
+    PaperAssetEntity orphan = new PaperAssetEntity();
+    orphan.setStatus("ORPHANED");
+    orphan.setOrphanReason("PAGE_DELETED");
+    when(repository.findByPaperIdAndSourceAttemptIdOrderByIdAsc(1L, "attempt"))
+        .thenReturn(List.of(active, orphan));
+
+    service.deleteBySourceAttemptId(1L, "attempt");
+
+    assertThat(active.getStatus()).isEqualTo("ACTIVE");
+    assertThat(orphan.getOrphanReason()).isEqualTo("PAGE_DELETED");
+    verify(repository, never()).deleteAllInBatch(any());
+    verify(storageService, never()).deleteIfExists(any());
   }
 }

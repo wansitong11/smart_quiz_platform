@@ -205,6 +205,9 @@ public class PaperRecognitionPagePublishService {
         asset.setSlotKey(old.getSlotKey());
         old.setStatus("ORPHANED");
         old.setOrphanReason("SUPERSEDED");
+        if ("OPTION_ROW".equals(old.getKind())) {
+          assets.supersedeActiveTiles(paperId, old.getAssetKey());
+        }
       } else {
         asset.setSlotKey(UUID.randomUUID().toString());
         asset.setSlotUnmatched(true);

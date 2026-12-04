@@ -485,6 +485,59 @@ class PaperAttemptServiceTest {
         any(), any(), any(), any(), any(), any(), any(), any(), anyString());
   }
 
+  @Test
+  @DisplayName("已交卷 legacy 试卷拒绝再次作答，且不标记开始或不新建会话")
+  void rejectsCompletedAndEvaluatedLegacyPaperWithoutCreatingSession() {
+    for (PracticeSessionEntity.SessionStatus status : List.of(
+        PracticeSessionEntity.SessionStatus.COMPLETED,
+        PracticeSessionEntity.SessionStatus.EVALUATED)) {
+      PracticePaperEntity legacyPaper = readyPaper();
+      legacyPaper.setAnalysisTaskId(null);
+      PracticeSessionEntity completedSession = session(status);
+      when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(legacyPaper));
+      when(interviewPersistenceService.findByResumeId(PAPER_ID))
+          .thenReturn(List.of(completedSession));
+      when(interviewPersistenceService.findPaperSessionIdsWithAnswers(PAPER_ID))
+          .thenReturn(Set.of());
+      when(extractionAvailability.review(eq(legacyPaper), any(), any()))
+          .thenReturn(new PaperExtractionAvailability.ReviewOutcome(
+              AnalysisAvailability.LEGACY_UNVERIFIED, null, completedSession, CURRENT_CONTENT_REVISION));
+
+      assertThatThrownBy(() -> service.startAttempt(PAPER_ID))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("历史试卷不支持再练，请先人工核对");
+    }
+
+    verify(interviewSessionService, never()).markPaperAttemptStarted(anyString());
+    verify(structureService, never()).build(PAPER_ID);
+    verify(interviewSessionService, never()).createSessionFromQuestions(
+        any(), any(), any(), any(), any(), any(), any(), any(), anyString());
+  }
+
+  @Test
+  @DisplayName("需要人工核对但存在同版本已答草稿时允许继续作答，不建新会话")
+  void resumesAnsweredDraftEvenWhenPaperRequiresManualReview() {
+    PracticePaperEntity legacyPaper = readyPaper();
+    legacyPaper.setAnalysisTaskId(null);
+    PracticeSessionEntity answeredDraft = session(PracticeSessionEntity.SessionStatus.IN_PROGRESS);
+    when(resumePersistenceService.findById(PAPER_ID)).thenReturn(Optional.of(legacyPaper));
+    when(interviewPersistenceService.findByResumeId(PAPER_ID)).thenReturn(List.of(answeredDraft));
+    when(interviewPersistenceService.findPaperSessionIdsWithAnswers(PAPER_ID))
+        .thenReturn(Set.of("existing-session"));
+    InterviewSessionDTO existing = new InterviewSessionDTO("existing-session", "", 2, 0, List.of(),
+        InterviewSessionDTO.SessionStatus.IN_PROGRESS, null, null, null, null);
+    when(interviewSessionService.getSession("existing-session")).thenReturn(existing);
+
+    InterviewSessionDTO result = service.startAttempt(PAPER_ID);
+
+    assertThat(result.sessionId()).isEqualTo("existing-session");
+    verify(interviewSessionService).markPaperAttemptStarted("existing-session");
+    verify(extractionAvailability, never()).review(any(), any(), any());
+    verify(structureService, never()).build(PAPER_ID);
+    verify(interviewSessionService, never()).createSessionFromQuestions(
+        any(), any(), any(), any(), any(), any(), any(), any(), anyString());
+  }
+
   private PaperStructureService.BuiltStructure built(PaperTree tree) {
     List<InterviewQuestionDTO> questions = tree.flattenQuestions();
     return new PaperStructureService.BuiltStructure(

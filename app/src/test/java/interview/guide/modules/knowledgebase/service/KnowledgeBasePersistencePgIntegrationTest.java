@@ -3,10 +3,11 @@ package interview.guide.modules.knowledgebase.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.AdditionalAnswers.delegatesTo;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
@@ -15,12 +16,17 @@ import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.guide.modules.knowledgebase.model.VectorStatus;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
 import interview.guide.modules.knowledgebase.repository.VectorRepository;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Proxy;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -38,15 +44,16 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.ObjectMapper;
 
 /**
- * 向量登记事务的隔离 PostgreSQL 回归：用真实 Flyway 迁移出的 knowledge_bases / vector_store 表，
- * 全部经 Spring 事务代理调用，验证接管前清理与登记在同一事务内、清理失败整体回滚、
- * 并发代次护栏拦截滞后的旧 worker，且每个用例只清理自己创建的行。
+ * 向量登记与晋升事务的隔离 PostgreSQL 回归：用真实 Flyway 迁移出的 knowledge_bases / vector_store 表，
+ * 全部经 Spring 事务代理调用，验证跨表回滚、双线程 FOR UPDATE 行锁争用、手动重向量化锁行拒绝 PROCESSING，
+ * 以及晋升事务保存失败回滚与成功提交，且每个用例只清理自己创建的行。
  */
 @EnabledIfEnvironmentVariable(named = "RAG_PG_INTEGRATION", matches = "true")
-@DisplayName("向量登记事务回滚与并发代次护栏")
+@DisplayName("向量登记与晋升事务的隔离 PG 回归")
 class KnowledgeBasePersistencePgIntegrationTest {
   private static ConfigurableApplicationContext context;
   private static JdbcTemplate jdbc;
@@ -116,109 +123,351 @@ class KnowledgeBasePersistencePgIntegrationTest {
   @BeforeEach
   void cleanLeftoverRows() {
     jdbc.update("DELETE FROM vector_store WHERE metadata->>'kb_id' LIKE 'pending:%' "
-        + "OR metadata->>'kb_target_id' IN (SELECT id::text FROM knowledge_bases)");
+        + "OR metadata->>'kb_target_id' IN (SELECT id::text FROM knowledge_bases) "
+        + "OR metadata->>'kb_id' IN (SELECT id::text FROM knowledge_bases)");
   }
 
   @Test
-  @DisplayName("登记事务内清理失败整体回滚：jobId/attemptId/status 回到原值，清理失败则临时向量不被清掉")
-  void registrationRollsBackWhenCleanupFailsInsideTransaction() throws Exception {
+  @DisplayName("登记事务内清理写库后抛错整体回滚：knowledge_bases 与 vector_store 均回到原值")
+  void registrationRollsBackWhenCleanupFailsInsideTransaction() {
     Long kbId = knowledgeBase(VectorStatus.PROCESSING, "attempt-current", "job-prev");
-    // 本次任务的临时向量：由测试事务外先写入，登记事务回滚不会动它，用来证明清理失败即未清理。
-    String thisJob = id();
-    insertTempVector(kbId, thisJob, "本次任务向量");
-    // 上一个任务遗留的孤儿临时向量：正常应在登记事务内被清掉，本次注入清理失败后应原样保留。
-    insertTempVector(kbId, "job-prev", "上一任务孤儿");
+    try {
+      String thisJob = id();
+      insertTempVector(kbId, thisJob, "本次任务向量");
+      insertTempVector(kbId, "job-prev", "上一任务孤儿");
 
-    // 清理在事务内被调用并抛错：用委托真实 VectorRepository 的 mock 在 deleteOrphanTempVectors 注入失败
-    VectorRepository realVectors = new VectorRepository(jdbc);
-    VectorRepository failingVectors = mock(VectorRepository.class, delegatesTo(realVectors));
-    doThrow(new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED, "清理失败注入"))
-        .when(failingVectors).deleteOrphanTempVectors(kbId, thisJob);
+      // 在同一未提交事务内真实执行 deleteOrphanTempVectors 写库，再抛错验证跨表同事务回滚。
+      VectorRepository realVectors = new VectorRepository(jdbc);
+      VectorRepository failingVectors = mock(VectorRepository.class, delegatesTo(realVectors));
+      AtomicInteger cleanupCalls = new AtomicInteger();
+      doAnswer(invocation -> {
+        cleanupCalls.incrementAndGet();
+        realVectors.deleteOrphanTempVectors(kbId, thisJob);
+        assertThat(jdbc.queryForObject(
+            "SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+            Long.class, "job-prev")).isZero();
+        throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED, "清理失败注入");
+      }).when(failingVectors).deleteOrphanTempVectors(kbId, thisJob);
 
-    var service = transactional(new KnowledgeBasePersistenceService(
-        knowledgeBases, failingVectors, mock(KbCategoryService.class), mock(OwnerScope.class),
-        mock(KnowledgeBaseAccessService.class)));
+      var service = transactional(new KnowledgeBasePersistenceService(
+          knowledgeBases, failingVectors, mock(KbCategoryService.class), mock(OwnerScope.class),
+          mock(KnowledgeBaseAccessService.class)));
 
-    assertThatThrownBy(() -> service.registerVectorJob(kbId, "attempt-current", thisJob))
-        .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("清理失败注入");
+      assertThatThrownBy(() -> service.registerVectorJob(kbId, "attempt-current", thisJob))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("清理失败注入");
 
-    // 值级断言：登记被回滚，jobId 仍是上一个任务、attemptId/status 不变
-    Map<String, Object> row = jdbc.queryForMap(
-        "SELECT vector_job_id, vector_attempt_id, vector_status FROM knowledge_bases WHERE id = ?", kbId);
-    assertThat(row.get("vector_job_id")).isEqualTo("job-prev");
-    assertThat(row.get("vector_attempt_id")).isEqualTo("attempt-current");
-    assertThat(row.get("vector_status")).isEqualTo("PROCESSING");
-    // 清理在同一事务内被调用却抛错：临时向量清理未生效，本次与上一任务孤儿都仍在表里，
-    // 证明"清理确实执行但失败"，而不是被跳过或静默吞掉；同时 knowledge_bases 行三字段已回滚。
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
-        Long.class, thisJob)).isEqualTo(1L);
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
-        Long.class, "job-prev")).isEqualTo(1L);
-    jdbc.update("DELETE FROM knowledge_bases WHERE id = ?", kbId);
+      assertThat(cleanupCalls.get()).isEqualTo(1);
+      Map<String, Object> row = jdbc.queryForMap(
+          "SELECT vector_job_id, vector_attempt_id, vector_status FROM knowledge_bases WHERE id = ?", kbId);
+      assertThat(row.get("vector_job_id")).isEqualTo("job-prev");
+      assertThat(row.get("vector_attempt_id")).isEqualTo("attempt-current");
+      assertThat(row.get("vector_status")).isEqualTo("PROCESSING");
+      // 跨表回滚后，已执行 SQL 删除的上一任务孤儿与本次任务向量均回到 vector_store。
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, thisJob)).isEqualTo(1L);
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, "job-prev")).isEqualTo(1L);
+    } finally {
+      cleanupKbAndVectors(kbId);
+    }
   }
 
   @Test
   @DisplayName("登记成功：行锁内校验代次、登记 jobId 并清掉同库孤儿临时向量")
   void registrationCommitsJobIdAndCleansOrphanTempVectors() {
     Long kbId = knowledgeBase(VectorStatus.PROCESSING, "attempt-current", null);
-    String thisJob = id();
-    insertTempVector(kbId, "job-old", "被强杀旧任务孤儿");
+    try {
+      String thisJob = id();
+      insertTempVector(kbId, "job-old", "被强杀旧任务孤儿");
 
-    var service = transactional(new KnowledgeBasePersistenceService(
-        knowledgeBases, new VectorRepository(jdbc), mock(KbCategoryService.class),
-        mock(OwnerScope.class), mock(KnowledgeBaseAccessService.class)));
+      var service = transactional(new KnowledgeBasePersistenceService(
+          knowledgeBases, new VectorRepository(jdbc), mock(KbCategoryService.class),
+          mock(OwnerScope.class), mock(KnowledgeBaseAccessService.class)));
 
-    service.registerVectorJob(kbId, "attempt-current", thisJob);
+      service.registerVectorJob(kbId, "attempt-current", thisJob);
 
-    Map<String, Object> row = jdbc.queryForMap(
-        "SELECT vector_job_id, vector_attempt_id, vector_status FROM knowledge_bases WHERE id = ?", kbId);
-    assertThat(row.get("vector_job_id")).isEqualTo(thisJob);
-    assertThat(row.get("vector_attempt_id")).isEqualTo("attempt-current");
-    assertThat(row.get("vector_status")).isEqualTo("PROCESSING");
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
-        Long.class, "job-old")).isZero();
-    jdbc.update("DELETE FROM knowledge_bases WHERE id = ?", kbId);
+      Map<String, Object> row = jdbc.queryForMap(
+          "SELECT vector_job_id, vector_attempt_id, vector_status FROM knowledge_bases WHERE id = ?", kbId);
+      assertThat(row.get("vector_job_id")).isEqualTo(thisJob);
+      assertThat(row.get("vector_attempt_id")).isEqualTo("attempt-current");
+      assertThat(row.get("vector_status")).isEqualTo("PROCESSING");
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, "job-old")).isZero();
+    } finally {
+      cleanupKbAndVectors(kbId);
+    }
   }
 
   @Test
-  @DisplayName("并发代次护栏：滞后的旧 worker 在行锁内验权失败，绝不触碰向量表")
-  void staleWorkerGenerationFenceRejectsLateRegistration() throws Exception {
-    Long kbId = knowledgeBase(VectorStatus.PROCESSING, "attempt-old", "job-old");
-    String oldAttempt = "attempt-old";
-    String newAttempt = "attempt-new";
-    String newJob = id();
+  @DisplayName("双线程 FOR UPDATE 行锁争用：阻塞并发登记并在锁释放后拒绝失效代次")
+  void concurrentForUpdateSerializesRegistrationAndRejectsStaleWorker() throws Exception {
+    Long kbId = knowledgeBase(VectorStatus.PROCESSING, "attempt-1", "job-prev");
+    insertTempVector(kbId, "job-prev", "上一任务孤儿");
+    ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        2, 2, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
+    CountDownLatch worker1HoldingLock = new CountDownLatch(1);
+    CountDownLatch releaseWorker1 = new CountDownLatch(1);
+    try {
+      VectorRepository realVectors = new VectorRepository(jdbc);
+      VectorRepository worker1Vectors = mock(VectorRepository.class, delegatesTo(realVectors));
+      doAnswer(invocation -> {
+        int deleted = realVectors.deleteOrphanTempVectors(kbId, "job-1");
+        worker1HoldingLock.countDown();
+        assertThat(releaseWorker1.await(10, TimeUnit.SECONDS)).isTrue();
+        return deleted;
+      }).when(worker1Vectors).deleteOrphanTempVectors(kbId, "job-1");
 
-    var service = transactional(new KnowledgeBasePersistenceService(
-        knowledgeBases, new VectorRepository(jdbc), mock(KbCategoryService.class),
-        mock(OwnerScope.class), mock(KnowledgeBaseAccessService.class)));
+      AtomicInteger worker2CleanupCalls = new AtomicInteger();
+      VectorRepository worker2Vectors = mock(VectorRepository.class, delegatesTo(realVectors));
+      doAnswer(invocation -> {
+        worker2CleanupCalls.incrementAndGet();
+        return invocation.callRealMethod();
+      }).when(worker2Vectors).deleteOrphanTempVectors(anyLong(), anyString());
 
-    // 旧 worker 先登记（行锁 + 代次校验通过）
-    service.registerVectorJob(kbId, oldAttempt, "job-old");
+      var worker1Service = transactional(new KnowledgeBasePersistenceService(
+          knowledgeBases, worker1Vectors, mock(KbCategoryService.class),
+          mock(OwnerScope.class), mock(KnowledgeBaseAccessService.class)));
+      var worker2Service = transactional(new KnowledgeBasePersistenceService(
+          knowledgeBases, worker2Vectors, mock(KbCategoryService.class),
+          mock(OwnerScope.class), mock(KnowledgeBaseAccessService.class)));
 
-    // 停顿期间执行权被收回：重置为 PENDING 并清空 attempt，新 worker 领取新代次
-    knowledgeBases.findById(kbId).ifPresent(kb -> {
-      kb.setVectorStatus(VectorStatus.PENDING);
-      kb.setVectorAttemptId(null);
-      knowledgeBases.saveAndFlush(kb);
-    });
-    assertThat(knowledgeBases.tryMarkVectorProcessing(kbId, newAttempt, LocalDateTime.now())).isEqualTo(1);
-    service.registerVectorJob(kbId, newAttempt, newJob);
-    insertTempVector(kbId, newJob, "新任务向量");
+      Future<?> worker1Future = executor.submit(
+          () -> worker1Service.registerVectorJob(kbId, "attempt-1", "job-1"));
+      assertThat(worker1HoldingLock.await(10, TimeUnit.SECONDS)).isTrue();
 
-    // 滞后的旧 worker 恢复：行锁内代次已不符，直接拒绝，绝不触碰向量表
-    assertThatThrownBy(() -> service.registerVectorJob(kbId, oldAttempt, "job-old-late"))
-        .isInstanceOf(BusinessException.class)
-        .hasMessageContaining("执行权已失效");
+      Future<?> worker2Future = executor.submit(
+          () -> worker2Service.registerVectorJob(kbId, "attempt-2", "job-2"));
+      awaitRowLockWait(5000);
+      assertThat(worker2Future.isDone()).isFalse();
 
-    // 新 worker 的向量与 jobId 完好，旧 worker 没有误删
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
-        Long.class, newJob)).isEqualTo(1L);
-    Map<String, Object> row = jdbc.queryForMap(
-        "SELECT vector_job_id, vector_attempt_id FROM knowledge_bases WHERE id = ?", kbId);
-    assertThat(row.get("vector_job_id")).isEqualTo(newJob);
-    assertThat(row.get("vector_attempt_id")).isEqualTo(newAttempt);
-    jdbc.update("DELETE FROM knowledge_bases WHERE id = ?", kbId);
+      releaseWorker1.countDown();
+      worker1Future.get(10, TimeUnit.SECONDS);
+
+      assertThatThrownBy(() -> worker2Future.get(10, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(BusinessException.class)
+          .cause()
+          .hasMessageContaining("执行权已失效");
+      assertThat(worker2CleanupCalls.get()).isZero();
+
+      Map<String, Object> row = jdbc.queryForMap(
+          "SELECT vector_job_id, vector_attempt_id, vector_status FROM knowledge_bases WHERE id = ?", kbId);
+      assertThat(row.get("vector_job_id")).isEqualTo("job-1");
+      assertThat(row.get("vector_attempt_id")).isEqualTo("attempt-1");
+      assertThat(row.get("vector_status")).isEqualTo("PROCESSING");
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, "job-prev")).isZero();
+
+      // 模拟接管：重置为 PENDING 并由 attempt-2 领取、登记并写新临时向量，滞后 attempt-1 恢复被拒。
+      knowledgeBases.findById(kbId).ifPresent(kb -> {
+        kb.setVectorStatus(VectorStatus.PENDING);
+        kb.setVectorAttemptId(null);
+        knowledgeBases.saveAndFlush(kb);
+      });
+      String job2 = id();
+      assertThat(knowledgeBases.tryMarkVectorProcessing(kbId, "attempt-2", LocalDateTime.now())).isEqualTo(1);
+      worker2Service.registerVectorJob(kbId, "attempt-2", job2);
+      insertTempVector(kbId, job2, "新任务向量");
+
+      assertThatThrownBy(() -> worker2Service.registerVectorJob(kbId, "attempt-1", "job-1-late"))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("执行权已失效");
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, job2)).isEqualTo(1L);
+      Map<String, Object> afterTakeover = jdbc.queryForMap(
+          "SELECT vector_job_id, vector_attempt_id FROM knowledge_bases WHERE id = ?", kbId);
+      assertThat(afterTakeover.get("vector_job_id")).isEqualTo(job2);
+      assertThat(afterTakeover.get("vector_attempt_id")).isEqualTo("attempt-2");
+    } finally {
+      releaseWorker1.countDown();
+      executor.shutdownNow();
+      cleanupKbAndVectors(kbId);
+    }
+  }
+
+  @Test
+  @DisplayName("updateVectorStatusToPending 在 PG 锁行下排队并拒 PROCESSING，FAILED/COMPLETED 可重置为 PENDING")
+  void updateVectorStatusToPendingLocksRowRejectsProcessingAndResetsFinished() throws Exception {
+    Long kbProcessing = knowledgeBase(VectorStatus.PROCESSING, "attempt-1", "job-prev");
+    Long kbFailed = knowledgeBase(VectorStatus.FAILED, "attempt-old", "job-old");
+    Long kbCompleted = knowledgeBase(VectorStatus.COMPLETED, "attempt-done", "job-done");
+    jdbc.update("UPDATE knowledge_bases SET vector_error = '旧向量错误' WHERE id = ?", kbFailed);
+
+    ThreadPoolExecutor executor = new ThreadPoolExecutor(
+        2, 2, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>());
+    CountDownLatch worker1HoldingLock = new CountDownLatch(1);
+    CountDownLatch releaseWorker1 = new CountDownLatch(1);
+    try {
+      VectorRepository realVectors = new VectorRepository(jdbc);
+      VectorRepository worker1Vectors = mock(VectorRepository.class, delegatesTo(realVectors));
+      doAnswer(invocation -> {
+        int deleted = realVectors.deleteOrphanTempVectors(kbProcessing, "job-1");
+        worker1HoldingLock.countDown();
+        assertThat(releaseWorker1.await(10, TimeUnit.SECONDS)).isTrue();
+        return deleted;
+      }).when(worker1Vectors).deleteOrphanTempVectors(kbProcessing, "job-1");
+
+      KnowledgeBaseAccessService accessService = mock(KnowledgeBaseAccessService.class);
+      when(accessService.requireManageable(anyLong())).thenReturn(new KnowledgeBaseEntity());
+
+      var workerService = transactional(new KnowledgeBasePersistenceService(
+          knowledgeBases, worker1Vectors, mock(KbCategoryService.class),
+          mock(OwnerScope.class), accessService));
+      var resetService = transactional(new KnowledgeBasePersistenceService(
+          knowledgeBases, realVectors, mock(KbCategoryService.class),
+          mock(OwnerScope.class), accessService));
+
+      Future<?> worker1Future = executor.submit(
+          () -> workerService.registerVectorJob(kbProcessing, "attempt-1", "job-1"));
+      assertThat(worker1HoldingLock.await(10, TimeUnit.SECONDS)).isTrue();
+
+      Future<?> worker2Future = executor.submit(
+          () -> resetService.updateVectorStatusToPending(kbProcessing));
+      awaitRowLockWait(5000);
+      assertThat(worker2Future.isDone()).isFalse();
+
+      releaseWorker1.countDown();
+      worker1Future.get(10, TimeUnit.SECONDS);
+
+      assertThatThrownBy(() -> worker2Future.get(10, TimeUnit.SECONDS))
+          .hasCauseInstanceOf(BusinessException.class)
+          .cause()
+          .hasMessageContaining("正在向量化");
+
+      Map<String, Object> processingRow = jdbc.queryForMap(
+          "SELECT vector_status, vector_attempt_id, vector_job_id FROM knowledge_bases WHERE id = ?",
+          kbProcessing);
+      assertThat(processingRow.get("vector_status")).isEqualTo("PROCESSING");
+      assertThat(processingRow.get("vector_attempt_id")).isEqualTo("attempt-1");
+      assertThat(processingRow.get("vector_job_id")).isEqualTo("job-1");
+
+      resetService.updateVectorStatusToPending(kbFailed);
+      resetService.updateVectorStatusToPending(kbCompleted);
+
+      for (Long id : new Long[]{kbFailed, kbCompleted}) {
+        Map<String, Object> row = jdbc.queryForMap(
+            "SELECT vector_status, vector_error, vector_attempt_id FROM knowledge_bases WHERE id = ?", id);
+        assertThat(row.get("vector_status")).isEqualTo("PENDING");
+        assertThat(row.get("vector_error")).isNull();
+        assertThat(row.get("vector_attempt_id")).isNull();
+      }
+    } finally {
+      releaseWorker1.countDown();
+      executor.shutdownNow();
+      cleanupKbAndVectors(kbProcessing);
+      cleanupKbAndVectors(kbFailed);
+      cleanupKbAndVectors(kbCompleted);
+    }
+  }
+
+  @Test
+  @DisplayName("晋升事务保存失败时回滚 vector_store 删旧/清孤儿/晋升并保持 PROCESSING，成功则提交")
+  void activateVectorJobAndUpdateSnapshotRollsBackVectorStoreAndCommitsOnSuccess() {
+    Long kbId = knowledgeBase(VectorStatus.PROCESSING, "attempt-current", "job-current");
+    try {
+      insertOfficialVector(kbId, "旧正式向量");
+      insertTempVector(kbId, "job-orphan", "孤儿临时向量");
+      insertTempVector(kbId, "job-current", "当前任务向量");
+
+      VectorRepository realVectors = new VectorRepository(jdbc);
+      var normalService = transactional(new KnowledgeBasePersistenceService(
+          knowledgeBases, realVectors, mock(KbCategoryService.class),
+          mock(OwnerScope.class), mock(KnowledgeBaseAccessService.class)));
+
+      // 1. 失效代次被拒且不改向量表或状态
+      assertThatThrownBy(() -> normalService.activateVectorJobAndUpdateSnapshot(
+          kbId, "attempt-old", "job-current", 1, "{}"))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("执行权已失效");
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_id' = ?",
+          Long.class, kbId.toString())).isEqualTo(1L);
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, "job-orphan")).isEqualTo(1L);
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, "job-current")).isEqualTo(1L);
+
+      // 2. 在 save(kb) 处失败时：已执行的删旧/清孤儿/晋升 SQL 与实体更新必须整体回滚
+      AtomicInteger saveCalls = new AtomicInteger();
+      KnowledgeBaseRepository failingSaveRepo = (KnowledgeBaseRepository) Proxy.newProxyInstance(
+          KnowledgeBaseRepository.class.getClassLoader(),
+          new Class<?>[]{KnowledgeBaseRepository.class},
+          (proxy, method, args) -> {
+            if ("save".equals(method.getName())) {
+              assertThat(TransactionSynchronizationManager.isActualTransactionActive()).isTrue();
+              saveCalls.incrementAndGet();
+              throw new IllegalStateException("模拟快照保存失败");
+            }
+            try {
+              return method.invoke(knowledgeBases, args);
+            } catch (InvocationTargetException e) {
+              throw e.getTargetException();
+            }
+          });
+      var failingService = transactional(new KnowledgeBasePersistenceService(
+          failingSaveRepo, realVectors, mock(KbCategoryService.class),
+          mock(OwnerScope.class), mock(KnowledgeBaseAccessService.class)));
+
+      assertThatThrownBy(() -> failingService.activateVectorJobAndUpdateSnapshot(
+          kbId, "attempt-current", "job-current", 1, "{\"chunkSize\":800}"))
+          .isInstanceOf(IllegalStateException.class)
+          .hasMessageContaining("模拟快照保存失败");
+
+      assertThat(saveCalls.get()).isEqualTo(1);
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_id' = ?",
+          Long.class, kbId.toString())).isEqualTo(1L);
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, "job-orphan")).isEqualTo(1L);
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, "job-current")).isEqualTo(1L);
+      assertThat(jdbc.queryForObject(
+          "SELECT metadata->>'kb_id' FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          String.class, "job-current")).isEqualTo("pending:" + kbId + ":job-current");
+      Map<String, Object> afterRollback = jdbc.queryForMap(
+          "SELECT vector_status, vector_attempt_id, vector_job_id, chunk_count FROM knowledge_bases WHERE id = ?",
+          kbId);
+      assertThat(afterRollback.get("vector_status")).isEqualTo("PROCESSING");
+      assertThat(afterRollback.get("vector_attempt_id")).isEqualTo("attempt-current");
+      assertThat(afterRollback.get("vector_job_id")).isEqualTo("job-current");
+      assertThat(afterRollback.get("chunk_count")).isEqualTo(0);
+
+      // 3. 正常提交：删旧、清孤儿、晋升当前向量并标 COMPLETED
+      normalService.activateVectorJobAndUpdateSnapshot(
+          kbId, "attempt-current", "job-current", 1, "{\"chunkSize\":800}");
+
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_id' = ?",
+          Long.class, kbId.toString())).isEqualTo(1L);
+      assertThat(jdbc.queryForObject("SELECT content FROM vector_store WHERE metadata->>'kb_id' = ?",
+          String.class, kbId.toString())).isEqualTo("当前任务向量");
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_target_id' = ?",
+          Long.class, kbId.toString())).isZero();
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_id' LIKE ?",
+          Long.class, "pending:" + kbId + ":%")).isZero();
+      Map<String, Object> committed = jdbc.queryForMap(
+          "SELECT vector_status, vector_attempt_id, chunk_count, vector_config FROM knowledge_bases WHERE id = ?",
+          kbId);
+      assertThat(committed.get("vector_status")).isEqualTo("COMPLETED");
+      assertThat(committed.get("vector_attempt_id")).isNull();
+      assertThat(committed.get("chunk_count")).isEqualTo(1);
+      assertThat(committed.get("vector_config")).isEqualTo("{\"chunkSize\":800}");
+    } finally {
+      cleanupKbAndVectors(kbId);
+    }
+  }
+
+  private void awaitRowLockWait(long timeoutMillis) throws InterruptedException {
+    long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
+    while (System.nanoTime() < deadline) {
+      Long waiters = jdbc.queryForObject(
+          "SELECT COUNT(*) FROM pg_stat_activity WHERE datname = 'rag_it' "
+              + "AND pid <> pg_backend_pid() AND state = 'active' "
+              + "AND wait_event_type = 'Lock' AND wait_event IN ('transactionid', 'tuple')",
+          Long.class);
+      if (waiters != null && waiters > 0) {
+        return;
+      }
+      Thread.sleep(25);
+    }
+    throw new AssertionError("等待 PostgreSQL FOR UPDATE 行锁阻塞超时");
   }
 
   private Long knowledgeBase(VectorStatus status, String attemptId, String jobId) {
@@ -241,10 +490,26 @@ class KnowledgeBasePersistencePgIntegrationTest {
             "kb_vector_job_id", jobId)));
   }
 
+  private void insertOfficialVector(Long kbId, String content) {
+    jdbc.update("INSERT INTO vector_store (id,content,metadata) VALUES (?::uuid,?::text,?::json)",
+        id(), content, mapper.writeValueAsString(Map.of("kb_id", kbId.toString())));
+  }
+
+  private void cleanupKbAndVectors(Long kbId) {
+    if (kbId == null) {
+      return;
+    }
+    jdbc.update("DELETE FROM vector_store WHERE metadata->>'kb_target_id' = ? "
+        + "OR metadata->>'kb_id' = ? OR metadata->>'kb_id' LIKE ?",
+        kbId.toString(), kbId.toString(), "pending:" + kbId + ":%");
+    jdbc.update("DELETE FROM knowledge_bases WHERE id = ?", kbId);
+  }
+
   private static String id() {
     return UUID.randomUUID().toString();
   }
 
+  @SuppressWarnings("unchecked")
   private static <ServiceType> ServiceType transactional(ServiceType target) {
     TransactionInterceptor advice = new TransactionInterceptor(transactionManager,
         new AnnotationTransactionAttributeSource());

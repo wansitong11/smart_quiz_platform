@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import type { AnalyzeStatus } from '../api/history';
 import type { RecognitionStatus } from '../types/paperRecognition';
+import type { PaperReviewState } from './paper-analysis/paperAnalysisAvailability';
 
 interface PaperAnalysisSummary {
   id?: number;
@@ -38,6 +39,13 @@ interface AnalysisPanelProps {
   onReviewRecognition?: () => void;
   /** 开始（或继续）一次作答；具体由外层决定是复用未交卷的练习还是新开一次 */
   onStartPractice?: () => void;
+  reviewState?: PaperReviewState;
+  canStartPractice?: boolean;
+  canReanalyze?: boolean;
+  startActionLabel?: string;
+  manualReviewNotice?: string;
+  resumableDraftNotice?: string | null;
+  legacyCompletedNotice?: string | null;
 }
 
 /**
@@ -54,10 +62,20 @@ export default function AnalysisPanel({
   recognitionStatus,
   onReviewRecognition,
   onStartPractice,
+  reviewState,
+  canStartPractice,
+  canReanalyze,
+  startActionLabel,
+  manualReviewNotice,
+  resumableDraftNotice,
+  legacyCompletedNotice,
 }: AnalysisPanelProps) {
   const isProcessing = analysisStatus === 'PENDING' || analysisStatus === 'PROCESSING';
   const isFailed = analysisStatus === 'FAILED';
   const hasResult = !isFailed && analysis != null && (analysis.questionCount ?? 0) > 0;
+  const showReanalyze = Boolean(onReanalyze && canReanalyze !== false);
+  const canStart = canStartPractice ?? Boolean(analysis?.practiceSessionId);
+  const actionLabel = startActionLabel ?? '开始作答';
 
   if (recognitionStatus === 'NEEDS_REVIEW') {
     return (
@@ -103,6 +121,58 @@ export default function AnalysisPanel({
     );
   }
 
+  if (reviewState === 'manual-review' || reviewState === 'manual-review-resumable') {
+    return (
+      <div className="bg-white dark:bg-slate-800 rounded-2xl p-8">
+        <div className="flex items-start justify-between gap-4 flex-wrap">
+          <div className="flex items-start gap-3">
+            <div className="w-10 h-10 rounded-full bg-amber-100 dark:bg-amber-900/50 flex items-center justify-center flex-shrink-0">
+              <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400" />
+            </div>
+            <div>
+              <h3 className="text-lg font-semibold text-slate-800 dark:text-slate-200 mb-2">
+                需要人工核对
+              </h3>
+              <p className="text-sm text-amber-700 dark:text-amber-300">
+                {manualReviewNotice || '当前切题结果不完整，请人工核对后重试'}
+              </p>
+              {resumableDraftNotice && (
+                <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                  {resumableDraftNotice}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 flex-wrap">
+            {reviewState === 'manual-review-resumable' && canStart && onStartPractice && (
+              <motion.button
+                onClick={() => onStartPractice()}
+                className="px-4 py-2 bg-primary-500 text-white rounded-lg text-sm font-medium hover:bg-primary-600 transition-all flex items-center gap-2"
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+              >
+                <PlayCircle className="w-4 h-4" />
+                {actionLabel}
+              </motion.button>
+            )}
+            {showReanalyze && onReanalyze && (
+              <motion.button
+                onClick={onReanalyze}
+                disabled={reanalyzing}
+                className="px-4 py-2 border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 rounded-lg text-slate-600 dark:text-slate-300 text-sm font-medium hover:bg-slate-50 dark:hover:bg-slate-600 transition-all disabled:opacity-50 flex items-center gap-2"
+                whileHover={{ scale: 1.02 }}
+                whileTap={{ scale: 0.98 }}
+              >
+                <RefreshCw className={`w-4 h-4 ${reanalyzing ? 'animate-spin' : ''}`} />
+                {reanalyzing ? '重新切题中...' : '重新切题'}
+              </motion.button>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   if (isFailed || (!hasResult && analysisStatus === 'COMPLETED')) {
     return (
       <div className="bg-white dark:bg-slate-800 rounded-2xl p-12 text-center">
@@ -115,18 +185,31 @@ export default function AnalysisPanel({
         <p className="text-slate-500 dark:text-slate-400 mb-4">
           {analysisError || '请确认上传的是有文字层的电子版试卷或练习材料，扫描件与照片暂不支持'}
         </p>
-        {onReanalyze && (
-          <motion.button
-            onClick={onReanalyze}
-            disabled={reanalyzing}
-            className="px-6 py-2.5 bg-primary-500 text-white rounded-xl font-medium hover:bg-primary-600 transition-colors disabled:opacity-50 flex items-center gap-2 mx-auto"
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-          >
-            <RefreshCw className={`w-4 h-4 ${reanalyzing ? 'animate-spin' : ''}`} />
-            {reanalyzing ? '重新切题中...' : '重新切题'}
-          </motion.button>
-        )}
+        <div className="flex items-center justify-center gap-3 flex-wrap">
+          {canStart && onStartPractice && (
+            <motion.button
+              onClick={() => onStartPractice()}
+              className="px-6 py-2.5 bg-primary-500 text-white rounded-xl font-medium hover:bg-primary-600 transition-colors flex items-center gap-2"
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+            >
+              <PlayCircle className="w-4 h-4" />
+              继续作答
+            </motion.button>
+          )}
+          {showReanalyze && onReanalyze && (
+            <motion.button
+              onClick={onReanalyze}
+              disabled={reanalyzing}
+              className="px-6 py-2.5 bg-primary-500 text-white rounded-xl font-medium hover:bg-primary-600 transition-colors disabled:opacity-50 flex items-center gap-2"
+              whileHover={{ scale: 1.02 }}
+              whileTap={{ scale: 0.98 }}
+            >
+              <RefreshCw className={`w-4 h-4 ${reanalyzing ? 'animate-spin' : ''}`} />
+              {reanalyzing ? '重新切题中...' : '重新切题'}
+            </motion.button>
+          )}
+        </div>
       </div>
     );
   }
@@ -159,7 +242,7 @@ export default function AnalysisPanel({
             <span className="font-semibold">试卷解析</span>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            {onStartPractice && analysis.practiceSessionId && (
+            {onStartPractice && canStart && (
               <motion.button
                 onClick={() => onStartPractice()}
                 className="px-4 py-2 bg-primary-500 text-white rounded-lg text-sm font-medium hover:bg-primary-600 transition-all flex items-center gap-2"
@@ -167,10 +250,10 @@ export default function AnalysisPanel({
                 whileTap={{ scale: 0.98 }}
               >
                 <PlayCircle className="w-4 h-4" />
-                开始作答
+                {actionLabel}
               </motion.button>
             )}
-            {onReanalyze && (
+            {showReanalyze && onReanalyze && (
               <motion.button
                 onClick={onReanalyze}
                 disabled={reanalyzing}
@@ -194,6 +277,12 @@ export default function AnalysisPanel({
             </motion.button>
           </div>
         </div>
+
+        {legacyCompletedNotice && (
+          <div className="mb-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 px-4 py-3 text-sm text-slate-600 dark:text-slate-300">
+            {legacyCompletedNotice}
+          </div>
+        )}
 
         <div className="bg-gradient-to-br from-indigo-50 dark:from-indigo-900/30 to-slate-50 dark:to-slate-800 rounded-xl p-6">
           <p className="text-slate-800 dark:text-white leading-relaxed mb-6">

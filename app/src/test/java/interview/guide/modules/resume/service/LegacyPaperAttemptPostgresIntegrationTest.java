@@ -40,6 +40,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mapstruct.factory.Mappers;
 import org.springframework.aop.framework.ProxyFactory;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -134,10 +135,11 @@ class LegacyPaperAttemptPostgresIntegrationTest {
         "n/a", List.of()));
 
     OwnerScope ownerScope = new OwnerScope();
+    ResumeMapper resumeMapper = Mappers.getMapper(ResumeMapper.class);
     interviewPersistence = new InterviewPersistenceService(
         ownerScope, sessions, answers, mock(PaperQueryPort.class), mapper);
     resumePersistence = new ResumePersistenceService(
-        papers, analyses, mapper, mock(ResumeMapper.class), mock(FileHashService.class),
+        papers, analyses, mapper, resumeMapper, mock(FileHashService.class),
         ownerScope, interviewPersistence);
     availability = new PaperExtractionAvailability(mapper);
 
@@ -159,7 +161,7 @@ class LegacyPaperAttemptPostgresIntegrationTest {
         redisService, contentGuard, mock(AiCostControl.class), ownerScope, availability);
     historyService = new ResumeHistoryService(resumePersistence, interviewPersistence,
         mock(PdfExportService.class), mapper,
-        mock(ResumeMapper.class), ownerScope, availability);
+        resumeMapper, ownerScope, availability);
   }
 
   @Test
@@ -283,6 +285,117 @@ class LegacyPaperAttemptPostgresIntegrationTest {
 
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM practice_sessions WHERE resume_id = ?",
         Long.class, fixture.paperId())).isEqualTo(1L);
+  }
+
+  @Test
+  @DisplayName("唯一未答 IN_PROGRESS 会话复用原 sessionId：数量仍 1、恢复计数不变、不回填身份")
+  void unansweredInProgressSessionReusesSameSession() {
+    LegacyFixture fixture = legacyFixture(PracticeSessionEntity.SessionStatus.IN_PROGRESS);
+
+    ResumeDetailDTO detail = historyService.getResumeDetail(fixture.paperId());
+    assertThat(detail.analysisAvailability()).isEqualTo(AnalysisAvailability.LEGACY_UNVERIFIED);
+    assertThat(detail.currentAnalysisSessionId()).isEqualTo(fixture.sessionId());
+    assertThat(detail.canStartPractice()).isTrue();
+
+    InterviewSessionDTO started = transactions.call(() -> attemptService.startAttempt(fixture.paperId()));
+    assertThat(started.sessionId()).isEqualTo(fixture.sessionId());
+
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM practice_sessions WHERE resume_id = ?",
+        Long.class, fixture.paperId())).isEqualTo(1L);
+    assertThat(jdbc.queryForObject("SELECT status FROM practice_sessions WHERE session_id = ?",
+        String.class, fixture.sessionId())).isEqualTo("IN_PROGRESS");
+    assertThat(jdbc.queryForObject("SELECT analysis_task_id FROM practice_papers WHERE id = ?",
+        String.class, fixture.paperId())).isNull();
+    assertThat(jdbc.queryForObject("SELECT analysis_recovery_count FROM practice_papers WHERE id = ?",
+        Integer.class, fixture.paperId())).isZero();
+  }
+
+  @Test
+  @DisplayName("已交卷 COMPLETED legacy 试卷详情与开始作答契约一致：canStartPractice=false 且 startAttempt 拒绝")
+  void completedLegacyPaperDisablesStartAndRejectsAttempt() {
+    LegacyFixture fixture = legacyFixture(PracticeSessionEntity.SessionStatus.COMPLETED);
+
+    ResumeDetailDTO detail = historyService.getResumeDetail(fixture.paperId());
+    assertThat(detail.analysisAvailability()).isEqualTo(AnalysisAvailability.LEGACY_UNVERIFIED);
+    assertThat(detail.currentAnalysisSessionId()).isEqualTo(fixture.sessionId());
+    assertThat(detail.manualReviewReason()).isNull();
+    assertThat(detail.canStartPractice()).isFalse();
+
+    assertThatThrownBy(() -> transactions.call(() -> attemptService.startAttempt(fixture.paperId())))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("历史试卷不支持再练，请先人工核对");
+
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM practice_sessions WHERE resume_id = ?",
+        Long.class, fixture.paperId())).isEqualTo(1L);
+    assertThat(jdbc.queryForObject("SELECT status FROM practice_sessions WHERE session_id = ?",
+        String.class, fixture.sessionId())).isEqualTo("COMPLETED");
+    assertThat(jdbc.queryForObject("SELECT analysis_task_id FROM practice_papers WHERE id = ?",
+        String.class, fixture.paperId())).isNull();
+    assertThat(jdbc.queryForObject("SELECT analysis_recovery_count FROM practice_papers WHERE id = ?",
+        Integer.class, fixture.paperId())).isZero();
+  }
+
+  @Test
+  @DisplayName("已评卷 EVALUATED legacy 试卷详情与两个作答入口契约一致：均拒绝且无写库")
+  void evaluatedLegacyPaperDisablesStartAndRejectsAttempt() {
+    LegacyFixture fixture = legacyFixture(PracticeSessionEntity.SessionStatus.EVALUATED);
+
+    ResumeDetailDTO detail = historyService.getResumeDetail(fixture.paperId());
+    assertThat(detail.analysisAvailability()).isEqualTo(AnalysisAvailability.LEGACY_UNVERIFIED);
+    assertThat(detail.currentAnalysisSessionId()).isEqualTo(fixture.sessionId());
+    assertThat(detail.manualReviewReason()).isNull();
+    assertThat(detail.canStartPractice()).isFalse();
+
+    assertThatThrownBy(() -> transactions.call(() -> attemptService.startAttempt(fixture.paperId())))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("历史试卷不支持再练，请先人工核对");
+    assertThatThrownBy(() -> attemptService.startAttemptFromSession(fixture.sessionId()))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("历史试卷不支持再练，请先人工核对");
+
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM practice_sessions WHERE resume_id = ?",
+        Long.class, fixture.paperId())).isEqualTo(1L);
+    assertThat(jdbc.queryForObject("SELECT status FROM practice_sessions WHERE session_id = ?",
+        String.class, fixture.sessionId())).isEqualTo("EVALUATED");
+    assertThat(jdbc.queryForObject("SELECT analysis_task_id FROM practice_papers WHERE id = ?",
+        String.class, fixture.paperId())).isNull();
+    assertThat(jdbc.queryForObject("SELECT analysis_recovery_count FROM practice_papers WHERE id = ?",
+        Integer.class, fixture.paperId())).isZero();
+  }
+
+  @Test
+  @DisplayName("人工核对 legacy 试卷存在同版本已答草稿时：currentAnalysisSessionId=null、canStartPractice=true 且可续答")
+  void manualReviewLegacyPaperWithAnsweredDraftAllowsResumingWithoutCreatingSession() {
+    LegacyFixture fixture = legacyFixture(PracticeSessionEntity.SessionStatus.IN_PROGRESS);
+    jdbc.update("INSERT INTO practice_answers (session_id, question_index, answered_at) "
+        + "SELECT id, 0, CURRENT_TIMESTAMP FROM practice_sessions WHERE session_id = ?", fixture.sessionId());
+    PracticeSessionEntity extra = new PracticeSessionEntity();
+    extra.setSessionId(id());
+    extra.setResume(papers.findById(fixture.paperId()).orElseThrow());
+    extra.setOwnerId(OWNER_ID);
+    extra.setSourceType("PAPER");
+    extra.setStatus(PracticeSessionEntity.SessionStatus.CREATED);
+    extra.setPaperContentRevision(3L);
+    extra.setTotalQuestions(1);
+    extra.setPaperJson(PaperTree.fromFlatQuestions(
+        List.of(InterviewQuestionDTO.create(0, "题目", "SHORT_ANSWER", "分类")), "试卷").toJson(mapper));
+    sessions.saveAndFlush(extra);
+
+    ResumeDetailDTO detail = historyService.getResumeDetail(fixture.paperId());
+    assertThat(detail.analysisAvailability()).isEqualTo(AnalysisAvailability.MANUAL_REVIEW_REQUIRED);
+    assertThat(detail.currentAnalysisSessionId()).isNull();
+    assertThat(detail.manualReviewReason()).isEqualTo(PaperExtractionAvailability.LEGACY_MANUAL_REVIEW_MESSAGE);
+    assertThat(detail.canStartPractice()).isTrue();
+
+    InterviewSessionDTO resumed = transactions.call(() -> attemptService.startAttempt(fixture.paperId()));
+    assertThat(resumed.sessionId()).isEqualTo(fixture.sessionId());
+
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM practice_sessions WHERE resume_id = ?",
+        Long.class, fixture.paperId())).isEqualTo(2L);
+    assertThat(jdbc.queryForObject("SELECT analysis_task_id FROM practice_papers WHERE id = ?",
+        String.class, fixture.paperId())).isNull();
+    assertThat(jdbc.queryForObject("SELECT analysis_recovery_count FROM practice_papers WHERE id = ?",
+        Integer.class, fixture.paperId())).isZero();
   }
 
   private LegacyFixture legacyFixture(PracticeSessionEntity.SessionStatus status) {

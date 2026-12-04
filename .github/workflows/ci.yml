@@ -137,9 +137,13 @@ jobs:
 
       - name: Assert paper analysis tests actually ran
         run: |
-          count=$(grep -cE "^ok [0-9]+" paper-analysis.tap || true)
-          echo "paper-analysis test cases: $count"
-          test "$count" -gt 0
+          passed=$(grep -E "^ok [0-9]+" paper-analysis.tap | grep -vcE "# (SKIP|TODO)" || true)
+          skipped=$(grep -cE "^ok [0-9]+.*# SKIP" paper-analysis.tap || true)
+          failed=$(grep -cE "^not ok [0-9]+" paper-analysis.tap || true)
+          echo "paper-analysis test cases: passed=$passed skipped=$skipped failed=$failed"
+          test "$passed" -gt 0
+          test "$skipped" -eq 0
+          test "$failed" -eq 0
 
       - name: Build frontend
         run: pnpm run build

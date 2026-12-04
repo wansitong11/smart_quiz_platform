@@ -5,10 +5,12 @@ on:
     branches: [main, master]
     paths:
       - 'app/**'
+      - '.github/workflows/ci-postgres.yml'
   push:
     branches: [main, master]
     paths:
       - 'app/**'
+      - '.github/workflows/ci-postgres.yml'
   workflow_dispatch:
 
 permissions:
@@ -114,3 +116,4 @@ jobs:
           executed=$((total - skipped))
           echo "postgres test cases: total=$total skipped=$skipped executed=$executed"
           test "$executed" -gt 0
+          test "$skipped" -eq 0

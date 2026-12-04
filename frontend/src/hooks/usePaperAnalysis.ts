@@ -8,6 +8,7 @@ import {
   toSubmitAnswer,
   type AnswerValue,
 } from '../components/QuestionAnswerInput';
+import { resolveReadyStageError } from '../components/paper-analysis/paperAnalysisAvailability';
 import type { InterviewQuestion, PaperDraftSnapshot, PaperTree } from '../types/interview';
 import { summarizeCategories, summarizePaperScore } from '../utils/paperScore';
 
@@ -149,12 +150,8 @@ export function usePaperAnalysis() {
       return;
     }
     if (detail.analysisStatus === 'FAILED' || detail.analysisStatus === 'COMPLETED') {
-      // 人工核对提示由就绪面板卡片单独展示，不再重复塞进顶栏 error，避免同一文案渲染两遍。
-      if (detail.analysisAvailability === 'MANUAL_REVIEW_REQUIRED') {
-        setError('');
-      } else {
-        setError(detail.analysisError || '当前切题结果不可用，请先核对');
-      }
+      // 已交卷历史卷与人工核对状态不往顶栏塞重复/误导 error，由就绪面板按契约展示。
+      setError(resolveReadyStageError(detail));
       setStage('ready');
     } else {
       setStage('extracting');

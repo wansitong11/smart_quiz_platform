@@ -123,7 +123,13 @@ public class ResumeHistoryService {
             && (session.getStatus() == PracticeSessionEntity.SessionStatus.CREATED
                 || session.getStatus() == PracticeSessionEntity.SessionStatus.IN_PROGRESS)
             && Objects.equals(session.getPaperContentRevision(), resume.getContentRevision()));
-        boolean canCreate = currentSessionId != null && resume.getInputStatus() == AsyncTaskStatus.COMPLETED
+        boolean legacyCompleted = availability.availability() == AnalysisAvailability.LEGACY_UNVERIFIED
+            && availability.session() != null
+            && (availability.session().getStatus() == PracticeSessionEntity.SessionStatus.COMPLETED
+                || availability.session().getStatus() == PracticeSessionEntity.SessionStatus.EVALUATED);
+        boolean canCreate = currentSessionId != null
+            && !legacyCompleted
+            && resume.getInputStatus() == AsyncTaskStatus.COMPLETED
             && (resume.getRecognitionStatus() == RecognitionStatus.NONE
                 || resume.getRecognitionStatus() == RecognitionStatus.READY);
         boolean canStart = ownsPaper && !outdatedActive && (resumable || canCreate);

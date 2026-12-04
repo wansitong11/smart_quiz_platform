@@ -100,16 +100,13 @@ public class PaperAttemptService {
             );
         }
         // 未作答会话里先核对可用性：历史已完成试卷（analysis_task_id 为空）只有唯一一条
-        // 无任务 PAPER 会话且核对全部通过时，直接复用该会话开始作答，不进入结构构建、
-        // 不自动重切、不回填任务身份；核对不通过一律提示人工核对，绝不新建会话。
+        // 无任务 PAPER 会话且核对全部通过时，未交卷直接复用该会话开始作答，已交卷则硬拒绝再练，
+        // 不进入结构构建、不自动重切、不回填任务身份；核对不通过一律提示人工核对，绝不新建会话。
         PaperExtractionAvailability.ReviewOutcome outcome = requireCurrentExtraction(paper, sessions);
         if (outcome.availability() == AnalysisAvailability.LEGACY_UNVERIFIED
             && outcome.session() != null) {
-            interviewSessionService.markPaperAttemptStarted(outcome.session().getSessionId());
-            log.info("复用历史试卷原会话作答: paperId={}, sessionId={}",
-                paperId, outcome.session().getSessionId());
             return new AttemptPlan(
-                interviewSessionService.getSession(outcome.session().getSessionId()),
+                resumeLegacySessionOrReject(paperId, outcome.session()),
                 paper.getContentRevision(), paper.getAnalysisTaskId());
         }
         // 当前切题任务（analysis_task_id 非空）的无答案草稿仍按原逻辑复用：核对通过后
@@ -192,15 +189,12 @@ public class PaperAttemptService {
             interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
             return interviewSessionService.getSession(resumable.getSessionId());
         }
-        // 结构构建后二次核对：legacy 唯一事实来源是核对结论，核对通过直接复用原会话，
+        // 结构构建后二次核对：legacy 唯一事实来源是核对结论，核对通过按状态复用或拒绝再练，
         // 禁止进入下面的新建分支（新建第二条无任务会话会把历史试卷永久降级为人工核对）。
         PaperExtractionAvailability.ReviewOutcome outcome = requireCurrentExtraction(paper, sessions);
         if (outcome.availability() == AnalysisAvailability.LEGACY_UNVERIFIED
             && outcome.session() != null) {
-            interviewSessionService.markPaperAttemptStarted(outcome.session().getSessionId());
-            log.info("复用历史试卷原会话作答: paperId={}, sessionId={}",
-                paperId, outcome.session().getSessionId());
-            return interviewSessionService.getSession(outcome.session().getSessionId());
+            return resumeLegacySessionOrReject(paperId, outcome.session());
         }
         // 新建会话只能从有切题任务身份的历史记录重建；analysis_task_id 为空的历史试卷
         // 到这里必然是核对不通过（已在 requireCurrentExtraction 抛出人工核对提示），硬拒绝新建。
@@ -252,6 +246,20 @@ public class PaperAttemptService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "历史试卷不支持再练，请先人工核对");
         }
         return startAttempt(paperId);
+    }
+
+    private InterviewSessionDTO resumeLegacySessionOrReject(
+        Long paperId,
+        PracticeSessionEntity legacySession
+    ) {
+        if (legacySession.getStatus() == PracticeSessionEntity.SessionStatus.COMPLETED
+            || legacySession.getStatus() == PracticeSessionEntity.SessionStatus.EVALUATED) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "历史试卷不支持再练，请先人工核对");
+        }
+        interviewSessionService.markPaperAttemptStarted(legacySession.getSessionId());
+        log.info("复用历史试卷原会话作答: paperId={}, sessionId={}",
+            paperId, legacySession.getSessionId());
+        return interviewSessionService.getSession(legacySession.getSessionId());
     }
 
     private void assertPaperReadyForAttempt(PracticePaperEntity paper) {
@@ -344,6 +352,18 @@ public class PaperAttemptService {
         Set<String> answered,
         boolean answeredOnly
     ) {
+        // 先行校验全部进行中 / 已答会话的版本，与详情页 outdatedActive 保持一致，避免列表顺序影响。
+        for (PracticeSessionEntity session : sessions) {
+            if (!Objects.equals(session.getOwnerId(), paper.getOwnerId())) {
+                continue;
+            }
+            if ((session.getStatus() == PracticeSessionEntity.SessionStatus.IN_PROGRESS
+                    || (session.getStatus() == PracticeSessionEntity.SessionStatus.CREATED
+                        && answered.contains(session.getSessionId())))
+                && !hasCurrentContentRevision(session, paper)) {
+                assertContentRevision(session, paper);
+            }
+        }
         for (PracticeSessionEntity session : sessions) {
             if (!Objects.equals(session.getOwnerId(), paper.getOwnerId())) {
                 continue;

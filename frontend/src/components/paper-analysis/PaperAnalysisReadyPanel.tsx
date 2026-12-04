@@ -1,5 +1,6 @@
-import { FileText } from 'lucide-react';
+import { AlertCircle, FileText } from 'lucide-react';
 import type { ResumeDetail } from '../../api/history';
+import { manualReviewMessage, resolvePaperReviewState } from './paperAnalysisAvailability';
 
 export function PaperAnalysisReadyPanel({ detail, onStart, onReanalyze }: {
   detail: ResumeDetail | null;
@@ -10,6 +11,28 @@ export function PaperAnalysisReadyPanel({ detail, onStart, onReanalyze }: {
     analysis => analysis.practiceSessionId === detail.currentAnalysisSessionId,
   );
   const canStart = detail?.canStartPractice === true;
+  const reviewState = resolvePaperReviewState(detail ?? null);
+
+  // 需要人工核对：不展示“已识别 0 道题 / 0 分”的零题统计，也不提供开始作答，只提示人工核对。
+  if (reviewState === 'manual-review') {
+    return (
+      <div className="space-y-6">
+        <div className="bg-white dark:bg-slate-800 rounded-2xl p-6">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-slate-800 dark:text-slate-200 mb-2">
+                {detail?.filename || '试卷 / 练习材料'}
+              </p>
+              <p className="text-sm text-amber-700 dark:text-amber-300">
+                {manualReviewMessage(detail ?? null)}
+              </p>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">

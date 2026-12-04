@@ -122,11 +122,14 @@ public class KnowledgeBaseVectorService {
             }
             jobId = UUID.randomUUID().toString();
             if (attemptId != null && persistenceService != null) {
+                // 接管前清理在行锁 + 代次校验的同一事务内完成：执行权已失效的旧 worker
+                // 在这里直接抛错，绝不会走到下面的清理与写入，不会误删新任务的临时向量。
                 persistenceService.registerVectorJob(knowledgeBaseId, attemptId, jobId);
+            } else {
+                // 无执行代次的兼容路径（测试/内部调用）：被强杀的 worker 来不及清理自己的临时行，
+                // 这些行既不会晋升为正式向量，也不会被检索命中，只会一直留在 vector_store。
+                cleanupOrphanTempVectors(knowledgeBaseId, jobId);
             }
-            // 接管旧任务时先清掉遗留临时向量：被强杀的 worker 来不及清理自己的临时行，
-            // 这些行既不会晋升为正式向量，也不会被检索命中，只会一直留在 vector_store。
-            cleanupOrphanTempVectors(knowledgeBaseId, jobId);
             log.info("开始向量化知识库: kbId={}, jobId={}, contentLength={}",
                 knowledgeBaseId, jobId, content.length());
 

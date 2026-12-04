@@ -35,6 +35,7 @@ APP_PID=""
 BLACKHOLE_PID=""
 P1_ID=""
 P2_ID=""
+KB_ID=""
 
 log() { printf '[e2e] %s\n' "$*"; }
 
@@ -63,12 +64,12 @@ redis_q() {
   docker exec "$(redis_container)" redis-cli -n "$REDIS_DB" "$@"
 }
 
-# 轮询直到 SQL 结果等于期望值，超时直接失败（失败时打印最后一次实际值）。
-wait_sql() {
-  local sql="$1" expected="$2" timeout="$3" what="$4"
+# 轮询直到命令输出等于期望值，超时直接失败（失败时打印最后一次实际值）。
+wait_cmd() {
+  local cmd="$1" expected="$2" timeout="$3" what="$4"
   local deadline=$((SECONDS + timeout)) last=""
   while (( SECONDS < deadline )); do
-    last="$(psql_q "$sql" 2>/dev/null | tr -d '[:space:]' || true)"
+    last="$(eval "$cmd" 2>/dev/null | tr -d '[:space:]' || true)"
     if [[ "$last" == "$expected" ]]; then
       log "已就绪: $what = $expected"
       return 0
@@ -78,11 +79,47 @@ wait_sql() {
   fail "等待超时: $what，期望 $expected，实际 ${last:-<空>}"
 }
 
+wait_sql() {
+  wait_cmd "psql_q $(printf '%q' "$1")" "$2" "$3" "$4"
+}
+
+# 等到执行代次换新：说明消费者已经接管，旧任务遗留物会留在库里等新任务清理。
+wait_attempt_changed() {
+  local table="$1" id="$2" old="$3" column="$4" timeout="$5" what="$6"
+  local deadline=$((SECONDS + timeout)) last=""
+  while (( SECONDS < deadline )); do
+    last="$(psql_q "SELECT coalesce($column,'') FROM $table WHERE id = $id")"
+    if [[ -n "$last" && "$last" != "$old" ]]; then
+      log "已就绪: $what = $last"
+      return 0
+    fi
+    sleep 2
+  done
+  fail "等待超时: $what，期望 != $old，实际 ${last:-<空>}"
+}
+
+orphan_vector_count() {
+  psql_q "SELECT count(*) FROM vector_store WHERE metadata->>'kb_target_id' = '$KB_ID' AND metadata->>'kb_vector_job_id' = 'e2e-old-job'"
+}
+
+official_vector_count() {
+  psql_q "SELECT count(*) FROM vector_store WHERE metadata->>'kb_id' = '$KB_ID'"
+}
+
+other_vector_count() {
+  psql_q "SELECT count(*) FROM vector_store WHERE metadata->>'kb_id' = '999999'"
+}
+
 dump_state() {
   log "---- 当前隔离库状态 ----"
   psql_q "SELECT id, analysis_status, coalesce(analysis_attempt_id,''), input_status,
                  input_upload_status, coalesce(input_task_id,''), analysis_recovery_count
           FROM practice_papers ORDER BY id" 2>/dev/null || true
+  psql_q "SELECT id, vector_status, coalesce(vector_attempt_id,''), vector_recovery_count
+           FROM knowledge_bases ORDER BY id" 2>/dev/null || true
+  psql_q "SELECT coalesce(metadata->>'kb_id','') AS kb_id,
+                  coalesce(metadata->>'kb_vector_job_id','') AS job_id, count(*)
+           FROM vector_store GROUP BY 1, 2 ORDER BY 1" 2>/dev/null || true
   log "---- 应用进程 ----"
   ps -ef | grep -E "java -jar|llm_blackhole" | grep -v grep || true
 }
@@ -255,7 +292,34 @@ EOF
            INSERT INTO paper_input_routes (input_task_id, paper_id, downstream_type, created_at)
            VALUES ('e2e-task-inflight', $P2_ID, 'EXTRACTION', now());" >/dev/null
 
-  log "种子数据就绪: P1=$P1_ID（上传未标记）, P2=$P2_ID（切题在途目标）"
+  # 向量化链路种子：知识库停在 PROCESSING（模拟任务被强杀），
+  # 另有一份本库已发布正式向量和其他知识库的向量，用来确认清理孤儿时不会误伤。
+  local kb_file="$WORK_DIR/e2e-kb.txt"
+  cat >"$kb_file" <<'EOF'
+知识库正文第一段：用于验证向量化链路在被强杀之后的恢复行为。
+知识库正文第二段：确认分块与 embedding 调用确实被触发。
+EOF
+  local kb_size
+  local kb_key
+  kb_size="$(wc -c <"$kb_file" | tr -d ' ')"
+  kb_key="knowledge-bases/e2e-kb.txt"
+  KB_ID="$(psql_q "INSERT INTO knowledge_bases
+      (file_hash, name, original_filename, uploaded_at, owner_id, visibility, storage_key,
+       content_type, file_size, vector_status, vector_attempt_id, vector_job_id, vector_updated_at)
+      VALUES ('e2e-kb-hash', 'e2e-kb', 'e2e-kb.txt', now(), $OWNER_ID, 'PRIVATE', '$kb_key',
+              'text/plain', $kb_size, 'PROCESSING', 'e2e-old-attempt', 'e2e-old-job',
+              now() - interval '1 hour')
+      RETURNING id" | head -n 1 | tr -d '[:space:]')"
+  [[ -n "$KB_ID" ]] || fail "种子知识库创建失败"
+  curl -fsS -X PUT --data-binary "@$kb_file" \
+    "http://localhost:${S3_PORT}/${S3_BUCKET}/${kb_key}" >/dev/null \
+    || fail "知识库原文写入隔离桶失败"
+  psql_q "INSERT INTO vector_store (id, content, metadata)
+           VALUES (gen_random_uuid(), 'official', json_build_object('kb_id', '$KB_ID'));
+           INSERT INTO vector_store (id, content, metadata)
+           VALUES (gen_random_uuid(), 'other', json_build_object('kb_id', '999999'));" >/dev/null
+
+  log "种子数据就绪: P1=$P1_ID（上传未标记）, P2=$P2_ID（切题在途目标）, KB=$KB_ID（向量化在途目标）"
 }
 
 # ---------------------------------------------------------------- 主流程
@@ -290,12 +354,29 @@ main() {
   [[ -n "$KILLED_ATTEMPT" ]] || fail "P2 在途任务没有拿到执行权（attempt 为空）"
   log "P2 在途执行权: attempt=$KILLED_ATTEMPT"
 
+  # Link H：等向量化任务被新执行代次接管后，模拟"上一个被强杀的任务留下孤儿临时向量"。
+  # 真实场景里这些临时行由被杀死的 worker 写入；CI 内模型不可用写不出来，
+  # 因此在接管完成之后直接注入等价的行，语义与真实残留一致。
+  wait_attempt_changed "knowledge_bases" "$KB_ID" "e2e-old-attempt" "vector_attempt_id" 240 \
+    "KB 向量化任务已换新执行代次（接管完成）"
+  sleep 8
+  psql_q "INSERT INTO vector_store (id, content, metadata)
+           VALUES (gen_random_uuid(), 'orphan',
+             json_build_object('kb_id', 'pending:$KB_ID:e2e-old-job', 'kb_target_id', '$KB_ID',
+                               'kb_vector_job_id', 'e2e-old-job'));" >/dev/null
+  assert_eq "$(orphan_vector_count)" "1" "注入的孤儿临时向量"
+  assert_eq "$(official_vector_count)" "1" "本知识库已发布正式向量（注入后）"
+  assert_eq "$(other_vector_count)" "1" "其他知识库向量（注入后）"
+
   # ---------- 真实终止：SIGKILL ----------
   kill_app "first"
   assert_eq "$(psql_q "SELECT analysis_status FROM practice_papers WHERE id = $P2_ID")" \
     "PROCESSING" "被 kill 后 P2 仍停在在途状态（未被错误回滚）"
   assert_eq "$(psql_q "SELECT analysis_attempt_id FROM practice_papers WHERE id = $P2_ID")" \
     "$KILLED_ATTEMPT" "被 kill 后 P2 的执行权保持不变"
+  assert_eq "$(orphan_vector_count)" "1" "被 kill 后孤儿临时向量仍在（进程来不及清理）"
+  assert_eq "$(official_vector_count)" "1" "被 kill 后本库正式向量仍在"
+  assert_eq "$(other_vector_count)" "1" "被 kill 后其他知识库向量仍在"
 
   # ---------- 第二次启动：恢复调度器回收在途任务 ----------
   stop_blackhole
@@ -320,6 +401,13 @@ main() {
   assert_eq "$(psql_q "SELECT count(*) FROM practice_sessions WHERE analysis_task_id = 'e2e-task-upload'")" \
     "0" "P1 产生的练习会话数"
 
+  # Link H：重启后新任务接管，孤儿临时向量必须被清掉，且不能误伤正式向量。
+  wait_cmd "orphan_vector_count" "0" 240 "重启后孤儿临时向量被清理"
+  assert_eq "$(official_vector_count)" "1" "清理孤儿后本库正式向量仍在"
+  assert_eq "$(other_vector_count)" "1" "清理孤儿后其他知识库向量仍在"
+  assert_ge "$(psql_q "SELECT vector_recovery_count FROM knowledge_bases WHERE id = $KB_ID")" \
+    1 "KB 恢复调度器接管次数"
+
   # ---------- 第三次启动：重启本身不得产生任何重复副作用 ----------
   RECOVERY_BEFORE="$(psql_q "SELECT analysis_recovery_count FROM practice_papers WHERE id = $P2_ID")"
   kill_app "second"
@@ -338,6 +426,9 @@ main() {
     "1" "再次重启后 P1 原文件候选对象数"
   assert_eq "$(psql_q "SELECT analysis_recovery_count FROM practice_papers WHERE id = $P2_ID")" \
     "$RECOVERY_BEFORE" "再次重启后 P2 恢复次数（不得重复累加）"
+  assert_eq "$(orphan_vector_count)" "0" "再次重启后孤儿临时向量仍为 0"
+  assert_eq "$(official_vector_count)" "1" "再次重启后本库正式向量仍在"
+  assert_eq "$(other_vector_count)" "1" "再次重启后其他知识库向量仍在"
 
   kill_app "third"
   stop_blackhole
@@ -353,6 +444,12 @@ main() {
                   (SELECT count(*) FROM practice_sessions s WHERE s.analysis_task_id IN
                      ('e2e-task-upload', 'e2e-task-inflight')) AS sessions
            FROM practice_papers ORDER BY id" || true
+  psql_q "SELECT id AS kb, vector_status, coalesce(vector_error,'') AS error,
+                  vector_recovery_count, chunk_count
+           FROM knowledge_bases ORDER BY id" || true
+  psql_q "SELECT coalesce(metadata->>'kb_id','') AS kb_id,
+                  coalesce(metadata->>'kb_vector_job_id','') AS job_id, count(*) AS rows
+           FROM vector_store GROUP BY 1, 2 ORDER BY 1" || true
   log "======================================================="
   log "全部断言通过：真实 kill -9 → 重启 → 恢复调度器接管，无重复副作用"
 }

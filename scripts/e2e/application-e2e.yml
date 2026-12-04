@@ -144,3 +144,11 @@ app:
         interval-ms: 2000
         batch-size: 20
         max-recovery-count: 5
+      # 向量化链路：验证被强杀后遗留的孤儿临时向量，在下次接管时被清掉。
+      vectorize:
+        enabled: true
+        pending-threshold: 8s
+        processing-threshold: 8s
+        interval-ms: 2000
+        batch-size: 20
+        max-recovery-count: 5

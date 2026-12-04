@@ -79,13 +79,15 @@ public class KnowledgeBasePersistenceService {
     }
 
     /**
-     * 在锁定知识库行后校验执行代次，并原子提升临时向量与写入配置快照。
-     * Embedding 已在调用前完成，不会进入本数据库事务。
+     * 在锁定知识库行后校验执行代次，登记本次任务，并在同一事务内清理同库遗留临时向量。
+     * 仅执行行锁、代次登记与孤儿临时向量清理，Embedding 仍在事务外执行。
+     * <p>
+     * 清理必须与行锁 + 代次校验绑定：若清理放在登记之后的独立事务里，滞后的旧 worker
+     * （执行权已被重新向量化或超时恢复收回）恢复执行时会把新 worker 正在写入的临时向量
+     * 当成孤儿删掉。锁内先验权再清理，旧 worker 在这里就会因代次不符抛错，不会碰到向量表。
      */
     @Transactional(rollbackFor = Exception.class)
-    public void activateVectorJobAndUpdateSnapshot(Long knowledgeBaseId, String attemptId,
-                                                    String jobId, int chunkCount,
-                                                    String vectorConfig) {
+    public void registerVectorJob(Long knowledgeBaseId, String attemptId, String jobId) {
         KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdForUpdate(knowledgeBaseId)
             .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
         if (kb.getVectorStatus() != VectorStatus.PROCESSING
@@ -93,12 +95,39 @@ public class KnowledgeBasePersistenceService {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,
                 "向量化任务执行权已失效");
         }
+        kb.setVectorJobId(jobId);
+        knowledgeBaseRepository.save(kb);
+        vectorRepository.deleteOrphanTempVectors(knowledgeBaseId, jobId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public void activateVectorJobAndUpdateSnapshot(Long knowledgeBaseId, String attemptId,
+                                                    String jobId, int chunkCount,
+                                                    String vectorConfig) {
+        KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdForUpdate(knowledgeBaseId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (kb.getVectorStatus() != VectorStatus.PROCESSING
+            || !Objects.equals(kb.getVectorAttemptId(), attemptId)
+            || !Objects.equals(kb.getVectorJobId(), jobId)) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,
+                "向量化任务执行权已失效");
+        }
         vectorRepository.deleteByKnowledgeBaseId(knowledgeBaseId);
-        vectorRepository.promoteVectorJob(knowledgeBaseId, jobId);
+        // 晋升前先清掉同一知识库下其他任务遗留的临时向量（被强杀的旧任务无法自行清理），
+        // 只保留本次任务的临时向量，避免孤儿临时行长期滞留在 vector_store。
+        vectorRepository.deleteOrphanTempVectors(knowledgeBaseId, jobId);
+        int promoted = vectorRepository.promoteVectorJob(knowledgeBaseId, jobId);
+        if (chunkCount <= 0 || promoted != chunkCount) {
+            throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,
+                "向量化结果不完整");
+        }
         kb.setChunkCount(chunkCount);
         kb.setVectorConfig(vectorConfig);
         kb.setVectorizedAt(java.time.LocalDateTime.now());
         kb.setVectorUpdatedAt(java.time.LocalDateTime.now());
+        kb.setVectorStatus(VectorStatus.COMPLETED);
+        kb.setVectorError(null);
+        kb.setVectorAttemptId(null);
         knowledgeBaseRepository.save(kb);
     }
 
@@ -134,19 +163,29 @@ public class KnowledgeBasePersistenceService {
     }
 
     /**
-     * 更新知识库向量化状态为 PENDING
+     * 手动重新向量化：把知识库重置为 PENDING。
+     * <p>
+     * 必须锁行后再判定状态：COMPLETED / FAILED / PENDING 才允许重置。
+     * PROCESSING 说明有 worker 正持有执行代次在跑，此时直接改 PENDING 会绕过条件更新
+     * 的状态保护，让旧 worker 的临时向量清理和新任务的领取互相踩（恢复调度器的超时重置
+     * 走 {@code resetStaleVectorProcessing}，带阈值条件，不受本入口影响）。
      */
     @Transactional(rollbackFor = Exception.class)
     public void updateVectorStatusToPending(Long kbId) {
-        // 只由 revectorize（请求线程）调用，沿用同一套"可维护"判定
-        KnowledgeBaseEntity kb = accessService.requireManageable(kbId);
-        
+        // 只由 revectorize（请求线程）调用，沿用同一套"可维护"判定；行锁防并发重置互相覆盖
+        accessService.requireManageable(kbId);
+        KnowledgeBaseEntity kb = knowledgeBaseRepository.findByIdForUpdate(kbId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND));
+        if (kb.getVectorStatus() == VectorStatus.PROCESSING) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "知识库正在向量化，请等待完成后再重试");
+        }
+
         kb.setVectorStatus(VectorStatus.PENDING);
         kb.setVectorError(null);
         kb.setVectorAttemptId(null);
         kb.setVectorUpdatedAt(java.time.LocalDateTime.now());
         knowledgeBaseRepository.save(kb);
-        
+
         log.info("知识库向量化状态已更新为 PENDING: kbId={}", kbId);
     }
 

@@ -1,13 +1,61 @@
-import { FileText } from 'lucide-react';
+import { AlertCircle, FileText } from 'lucide-react';
 import type { ResumeDetail } from '../../api/history';
+import { buildPaperAvailabilityView } from './paperAnalysisAvailability';
 
 export function PaperAnalysisReadyPanel({ detail, onStart, onReanalyze }: {
   detail: ResumeDetail | null;
   onStart: () => void;
   onReanalyze: () => void;
 }) {
-  const latest = detail?.analyses?.[0];
-  const canStart = Boolean(latest?.practiceSessionId);
+  const view = buildPaperAvailabilityView(detail ?? null);
+  const latest = view.verifiedAnalysis;
+
+  // 需要人工核对：不展示“已识别 0 道题 / 0 分”的零题统计；存在同版本已答草稿时允许继续作答。
+  // 历史已完成试卷不提供重切入口；当前试卷核对不通过时保留“重新切题”。
+  if (view.reviewState === 'manual-review' || view.reviewState === 'manual-review-resumable') {
+    return (
+      <div className="space-y-6">
+        <div className="bg-white dark:bg-slate-800 rounded-2xl p-6">
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-slate-800 dark:text-slate-200 mb-2">
+                  {detail?.filename || '试卷 / 练习材料'}
+                </p>
+                <p className="text-sm text-amber-700 dark:text-amber-300">
+                  {view.manualReviewNotice}
+                </p>
+                {view.resumableDraftNotice && (
+                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                    {view.resumableDraftNotice}
+                  </p>
+                )}
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              {view.canReanalyze && (
+                <button
+                  onClick={onReanalyze}
+                  className="px-4 py-2 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+                >
+                  重新切题
+                </button>
+              )}
+              {view.reviewState === 'manual-review-resumable' && view.canStartPractice && (
+                <button
+                  onClick={() => onStart()}
+                  className="px-5 py-2 bg-primary-500 text-white rounded-lg text-sm font-medium hover:bg-primary-600 transition-colors"
+                >
+                  {view.startActionLabel}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -20,26 +68,40 @@ export function PaperAnalysisReadyPanel({ detail, onStart, onReanalyze }: {
                 {detail?.filename || '试卷 / 练习材料'}
               </p>
               <p className="text-sm text-slate-500 dark:text-slate-400">
-                已识别 {latest?.questionCount ?? 0} 道题，卷面总分 {latest?.totalScore ?? 0} 分
+                {latest
+                  ? `已识别 ${latest.questionCount} 道题，卷面总分 ${latest.totalScore} 分`
+                  : view.canStartPractice
+                    ? '当前存在同版本未交卷草稿，可先继续作答'
+                    : '暂无已核对的切题摘要'}
               </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              onClick={onReanalyze}
-              className="px-4 py-2 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
-            >
-              重新切题
-            </button>
-            <button
-              onClick={() => onStart()}
-              disabled={!canStart}
-              className="px-5 py-2 bg-primary-500 text-white rounded-lg text-sm font-medium hover:bg-primary-600 transition-colors disabled:opacity-50"
-            >
-              开始作答
-            </button>
+            {view.canReanalyze && (
+              <button
+                onClick={onReanalyze}
+                className="px-4 py-2 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+              >
+                重新切题
+              </button>
+            )}
+            {!view.isLegacyCompleted && (
+              <button
+                onClick={() => onStart()}
+                disabled={!view.canStartPractice}
+                className="px-5 py-2 bg-primary-500 text-white rounded-lg text-sm font-medium hover:bg-primary-600 transition-colors disabled:opacity-50"
+              >
+                {view.startActionLabel}
+              </button>
+            )}
           </div>
         </div>
+
+        {view.legacyCompletedNotice && (
+          <div className="mb-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 px-4 py-3 text-sm text-slate-600 dark:text-slate-300">
+            {view.legacyCompletedNotice}
+          </div>
+        )}
 
         {latest?.summary && (
           <p className="text-slate-700 dark:text-slate-300 mb-6">{latest.summary}</p>

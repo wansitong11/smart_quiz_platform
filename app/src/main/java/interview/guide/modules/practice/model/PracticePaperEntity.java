@@ -86,6 +86,9 @@ public class PracticePaperEntity {
     @Column(name = "analysis_attempt_id", length = 36)
     private String analysisAttemptId;
 
+    @Column(name = "analysis_task_id", length = 36)
+    private String analysisTaskId;
+
     // 分析错误信息（失败时记录）
     @Column(length = 500)
     private String analysisError;
@@ -116,6 +119,12 @@ public class PracticePaperEntity {
     @Column(name = "recognition_attempt_id", length = 36)
     private String recognitionAttemptId;
 
+    @Column(name = "recognition_task_id", length = 36)
+    private String recognitionTaskId;
+
+    @Column(name = "recognition_task_owner_id")
+    private Long recognitionTaskOwnerId;
+
     @Column(name = "recognition_updated_at")
     private java.time.LocalDateTime recognitionUpdatedAt;
 
@@ -133,6 +142,18 @@ public class PracticePaperEntity {
 
     @Column(name = "input_attempt_id", length = 36)
     private String inputAttemptId;
+
+    @Column(name = "input_task_id", length = 36)
+    private String inputTaskId;
+
+    @Column(name = "input_upload_status", length = 20)
+    private String inputUploadStatus;
+
+    @Column(name = "input_upload_attempt_id", length = 36)
+    private String inputUploadAttemptId;
+
+    @Column(name = "input_billing_date")
+    private java.time.LocalDate inputBillingDate;
 
     @Column(name = "input_updated_at")
     private java.time.LocalDateTime inputUpdatedAt;
@@ -273,6 +294,30 @@ public class PracticePaperEntity {
 
     public void setAnalysisAttemptId(String analysisAttemptId) {
         this.analysisAttemptId = analysisAttemptId;
+    }
+
+    public String getAnalysisTaskId() {
+        return analysisTaskId;
+    }
+
+    public String getInputTaskId() {
+        return inputTaskId;
+    }
+
+    public void setInputTaskId(String inputTaskId) {
+        this.inputTaskId = inputTaskId;
+    }
+
+    public java.time.LocalDate getInputBillingDate() {
+        return inputBillingDate;
+    }
+
+    public void setInputBillingDate(java.time.LocalDate inputBillingDate) {
+        this.inputBillingDate = inputBillingDate;
+    }
+
+    public void setAnalysisTaskId(String analysisTaskId) {
+        this.analysisTaskId = analysisTaskId;
     }
 
     public void setAnalysisStatus(AsyncTaskStatus analysisStatus) {

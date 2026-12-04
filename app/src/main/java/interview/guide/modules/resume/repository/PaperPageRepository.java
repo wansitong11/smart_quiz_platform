@@ -117,16 +117,23 @@ public interface PaperPageRepository extends JpaRepository<PaperPageEntity, Long
 
   @Transactional
   @Modifying
+  @Query("UPDATE PaperPageEntity p SET p.status = 'PENDING', "
+      + "p.recognitionAttemptId = null, p.updatedAt = :now "
+      + "WHERE p.paperId = :paperId AND p.status = 'PROCESSING'")
+  int resetProcessingPages(@Param("paperId") Long paperId, @Param("now") LocalDateTime now);
+
+  @Transactional
+  @Modifying
   void deleteByPaperId(Long paperId);
 
   @Transactional
   @Modifying
-  @Query("UPDATE PaperPageEntity p SET p.pageNo = p.pageNo + 1000 WHERE p.paperId = :paperId AND p.pageNo > :pageNo")
+  @Query("UPDATE PaperPageEntity p SET p.pageNo = -p.pageNo WHERE p.paperId = :paperId AND p.pageNo > :pageNo")
   int shiftPageNumbersUp(@Param("paperId") Long paperId, @Param("pageNo") int pageNo);
 
   /** 两段式重排，避免单条 UPDATE 期间撞上 (paper_id, page_no) 唯一约束。 */
   @Transactional
   @Modifying
-  @Query("UPDATE PaperPageEntity p SET p.pageNo = p.pageNo - 1001 WHERE p.paperId = :paperId AND p.pageNo > :pageNo + 1000")
-  int shiftPageNumbersDown(@Param("paperId") Long paperId, @Param("pageNo") int pageNo);
+  @Query("UPDATE PaperPageEntity p SET p.pageNo = -p.pageNo - 1 WHERE p.paperId = :paperId AND p.pageNo < 0")
+  int restoreShiftedPageNumbers(@Param("paperId") Long paperId);
 }

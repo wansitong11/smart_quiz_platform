@@ -8,7 +8,8 @@ import {
   toSubmitAnswer,
   type AnswerValue,
 } from '../components/QuestionAnswerInput';
-import type { InterviewQuestion, PaperTree } from '../types/interview';
+import { resolveReadyStageError } from '../components/paper-analysis/paperAnalysisAvailability';
+import type { InterviewQuestion, PaperDraftSnapshot, PaperTree } from '../types/interview';
 import { summarizeCategories, summarizePaperScore } from '../utils/paperScore';
 
 export type PaperAnalysisStage =
@@ -44,7 +45,11 @@ export function usePaperAnalysis() {
   const [answers, setAnswers] = useState<Record<number, AnswerValue>>({});
   const [report, setReport] = useState<InterviewDetail | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const [error, setError] = useState('');
+  const [answersRevision, setAnswersRevision] = useState<number | null>(null);
+  const [draftConflict, setDraftConflict] = useState<PaperDraftSnapshot | null>(null);
+  const [invalidLocalDraft, setInvalidLocalDraft] = useState(false);
   const questionRefs = useRef<Record<number, HTMLDivElement | null>>({});
 
   const paperId = useMemo(() => {
@@ -55,34 +60,56 @@ export function usePaperAnalysis() {
 
   const loadQuestions = useCallback(async (id: string) => {
     const session = await interviewApi.getSession(id);
+    const serverDraft = await interviewApi.getPaperDraft(id);
     setSessionId(id);
     setSessionPaperId(session.paperId ?? null);
     setQuestions(session.questions ?? []);
     setPaperTree(session.paperTree ?? null);
     const cached = localStorage.getItem(ANSWERS_STORAGE_PREFIX + id);
+    const serverAnswers: Record<number, AnswerValue> = {};
+    serverDraft.answers.forEach(answer => {
+      serverAnswers[answer.questionIndex] = {
+        selectedKeys: answer.selectedKeys ?? [], text: answer.answer ?? '',
+      };
+    });
+    setAnswersRevision(serverDraft.revision);
+    setDraftConflict(null);
+    setInvalidLocalDraft(false);
     if (cached) {
       try {
-        const parsed = JSON.parse(cached) as Record<number, AnswerValue | string>;
+        const raw: unknown = JSON.parse(cached);
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Invalid draft');
+        const record = raw as Record<string, unknown>;
+        const versioned = 'baseRevision' in record || 'answers' in record;
+        if (versioned && (!Number.isSafeInteger(record.baseRevision) || (record.baseRevision as number) < 0)) {
+          throw new Error('Invalid revision');
+        }
+        const parsed = versioned ? record.answers : record;
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid answers');
         const migrated: Record<number, AnswerValue> = {};
-        Object.entries(parsed).forEach(([key, item]) => {
+        Object.entries(parsed as Record<string, AnswerValue | string>).forEach(([key, item]) => {
+          if (!/^(0|[1-9]\d*)$/.test(key) || !Number.isSafeInteger(Number(key))) throw new Error('Invalid index');
+          if (typeof item !== 'string' && (!item || typeof item !== 'object' || Array.isArray(item)
+            || !Array.isArray(item.selectedKeys) || item.selectedKeys.some(value => typeof value !== 'string')
+            || typeof item.text !== 'string')) throw new Error('Invalid answer');
           // 兼容早期版本把答案存成纯字符串的格式。
           migrated[Number(key)] = typeof item === 'string'
             ? { selectedKeys: [], text: item }
-            : { selectedKeys: item?.selectedKeys ?? [], text: item?.text ?? '' };
+            : { selectedKeys: item.selectedKeys, text: item.text };
         });
         setAnswers(migrated);
+        if (!versioned || record.baseRevision !== serverDraft.revision) {
+          setDraftConflict(serverDraft);
+        }
         return;
       } catch {
-        localStorage.removeItem(ANSWERS_STORAGE_PREFIX + id);
+        setError('本地答案无法解析，请先备份后人工处理');
+        setInvalidLocalDraft(true);
+        setDraftConflict(serverDraft);
+        return;
       }
     }
-    const restored: Record<number, AnswerValue> = {};
-    (session.questions ?? []).forEach(question => {
-      if (question.userAnswer) {
-        restored[question.questionIndex] = { selectedKeys: [], text: question.userAnswer };
-      }
-    });
-    setAnswers(restored);
+    setAnswers(serverAnswers);
   }, []);
 
   const loadReport = useCallback(async (id: string) => {
@@ -101,6 +128,11 @@ export function usePaperAnalysis() {
   const loadPaper = useCallback(async (id: number) => {
     const detail = await historyApi.getResumeDetail(id);
     setPaperDetail(detail);
+    if (detail.canStartPractice) {
+      setError('');
+      setStage('ready');
+      return;
+    }
     if (detail.inputStatus && detail.inputStatus !== 'COMPLETED') {
       if (detail.inputStatus === 'FAILED') {
         setError(detail.inputError || '文件解析失败，请重试');
@@ -110,7 +142,6 @@ export function usePaperAnalysis() {
       setStage('input');
       return;
     }
-    const latest = detail.analyses?.[0];
     const recognition = detail.recognitionStatus;
     // 扫描件先进入识别 / 校对；确认切题后 recognitionStatus=EXTRACTING，回到切题进度。
     if (recognition && recognition !== 'NONE' && recognition !== 'READY'
@@ -118,9 +149,9 @@ export function usePaperAnalysis() {
       setStage('recognition');
       return;
     }
-    if (detail.analysisStatus === 'COMPLETED' && latest?.practiceSessionId) {
-      setStage('ready');
-    } else if (detail.analysisStatus === 'FAILED') {
+    if (detail.analysisStatus === 'FAILED' || detail.analysisStatus === 'COMPLETED') {
+      // 已交卷历史卷与人工核对状态不往顶栏塞重复/误导 error，由就绪面板按契约展示。
+      setError(resolveReadyStageError(detail));
       setStage('ready');
     } else {
       setStage('extracting');
@@ -187,9 +218,62 @@ export function usePaperAnalysis() {
   }, [stage, sessionId, loadReport]);
 
   useEffect(() => {
-    if (!sessionId || stage !== 'practice') return;
-    localStorage.setItem(ANSWERS_STORAGE_PREFIX + sessionId, JSON.stringify(answers));
-  }, [answers, sessionId, stage]);
+    if (!sessionId || stage !== 'practice' || answersRevision === null || draftConflict) return;
+    localStorage.setItem(ANSWERS_STORAGE_PREFIX + sessionId,
+      JSON.stringify({ baseRevision: answersRevision, answers }));
+  }, [answers, sessionId, stage, answersRevision, draftConflict]);
+
+  const keepServerDraft = () => {
+    if (!draftConflict || !sessionId) return;
+    const restored: Record<number, AnswerValue> = {};
+    draftConflict.answers.forEach(answer => {
+      restored[answer.questionIndex] = { selectedKeys: answer.selectedKeys ?? [], text: answer.answer ?? '' };
+    });
+    setAnswers(restored);
+    setAnswersRevision(draftConflict.revision);
+    localStorage.setItem(ANSWERS_STORAGE_PREFIX + sessionId,
+      JSON.stringify({ baseRevision: draftConflict.revision, answers: restored }));
+    setDraftConflict(null);
+    setError('');
+  };
+
+  const keepLocalDraft = () => {
+    if (!draftConflict || !sessionId || invalidLocalDraft) return;
+    setAnswersRevision(draftConflict.revision);
+    localStorage.setItem(ANSWERS_STORAGE_PREFIX + sessionId,
+      JSON.stringify({ baseRevision: draftConflict.revision, answers }));
+    setDraftConflict(null);
+    setError('');
+  };
+
+  const handleSaveDraft = async () => {
+    if (!sessionId || answersRevision === null || draftConflict || savingDraft || submitting) return;
+    setSavingDraft(true);
+    setError('');
+    try {
+      const items = questions.map(question => ({
+        questionIndex: question.questionIndex,
+        questionType: question.questionType ?? null,
+        selectedKeys: answers[question.questionIndex]?.selectedKeys ?? [],
+        answer: answers[question.questionIndex]?.text ?? '',
+      }));
+      const result = await interviewApi.savePaperDraft(sessionId, answersRevision, items);
+      if (result.code === 3011) {
+        setDraftConflict(result.data as PaperDraftSnapshot);
+        return;
+      }
+      if (result.code !== 200 || !result.data || !('savedCount' in result.data)) {
+        throw new Error(result.message || '保存失败，请重试');
+      }
+      setAnswersRevision(result.data.revision);
+      localStorage.setItem(ANSWERS_STORAGE_PREFIX + sessionId,
+        JSON.stringify({ baseRevision: result.data.revision, answers }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '保存失败，请重试');
+    } finally {
+      setSavingDraft(false);
+    }
+  };
 
   const handleReanalyze = async () => {
     if (!paperId) return;
@@ -223,6 +307,10 @@ export function usePaperAnalysis() {
    * 从试卷进入时按试卷 ID 开；从报告进入时按会话对应的试卷开。
    */
   const handleStartPractice = async () => {
+    if (paperId && !paperDetail?.canStartPractice) {
+      setError('当前切题结果不可用，请先核对');
+      return;
+    }
     if (!paperId && !sessionId) {
       setError('该材料还没有生成练习，请先等待切题完成');
       return;
@@ -241,7 +329,7 @@ export function usePaperAnalysis() {
   };
 
   const handleSubmit = async () => {
-    if (!sessionId) return;
+    if (!sessionId || answersRevision === null || draftConflict || savingDraft) return;
     const blank = questions.filter(question => isAnswerEmpty(answers[question.questionIndex])).length;
     const confirmed = window.confirm(
       blank > 0
@@ -253,9 +341,7 @@ export function usePaperAnalysis() {
     setSubmitting(true);
     setError('');
     try {
-      await interviewApi.submitWholePaper(
-        sessionId,
-        questions.map(question => {
+      const items = questions.map(question => {
           const submit = toSubmitAnswer(answers[question.questionIndex]);
           return {
             questionIndex: question.questionIndex,
@@ -263,8 +349,29 @@ export function usePaperAnalysis() {
             selectedKeys: submit.selectedKeys,
             answer: submit.answer,
           };
-        })
-      );
+        });
+      const draftItems = items.map(item => ({
+        ...item,
+        answer: answers[item.questionIndex]?.text ?? '',
+      }));
+      const saved = await interviewApi.savePaperDraft(sessionId, answersRevision, draftItems);
+      if (saved.code === 3011) {
+        setDraftConflict(saved.data as PaperDraftSnapshot);
+        return;
+      }
+      if (saved.code !== 200 || !saved.data || !('savedCount' in saved.data)) {
+        throw new Error(saved.message || '保存失败，请重试');
+      }
+      const savedRevision = saved.data.revision;
+      setAnswersRevision(savedRevision);
+      localStorage.setItem(ANSWERS_STORAGE_PREFIX + sessionId,
+        JSON.stringify({ baseRevision: savedRevision, answers }));
+      const submitted = await interviewApi.submitWholePaper(sessionId, items, savedRevision);
+      if (submitted.code === 3011) {
+        setDraftConflict(submitted.data as PaperDraftSnapshot);
+        return;
+      }
+      if (submitted.code !== 200) throw new Error(submitted.message || '交卷失败');
       localStorage.removeItem(ANSWERS_STORAGE_PREFIX + sessionId);
       setStage('grading');
       await loadReport(sessionId);
@@ -321,6 +428,9 @@ export function usePaperAnalysis() {
     answers,
     report,
     submitting,
+    savingDraft,
+    draftConflict,
+    invalidLocalDraft,
     error,
     questionRefs,
     scoreSummary,
@@ -333,6 +443,9 @@ export function usePaperAnalysis() {
     handleRetryInput,
     handleStartPractice,
     handleSubmit,
+    handleSaveDraft,
+    keepServerDraft,
+    keepLocalDraft,
     handleRecognitionConfirmed,
     scrollToQuestion,
   };

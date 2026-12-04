@@ -4,6 +4,7 @@ import {getScoreColor} from '../utils/score';
 import type {InterviewDetail} from '../api/history';
 import type {InterviewQuestion} from '../types/interview';
 import ChoiceOptionsView from './ChoiceOptionsView';
+import { SessionAssetContext } from '../context/SessionAssetContext';
 
 interface InterviewDetailPanelProps {
   interview: InterviewDetail;
@@ -63,6 +64,7 @@ export default function InterviewDetailPanel({ interview }: InterviewDetailPanel
   }, [displayScore]);
 
   return (
+    <SessionAssetContext.Provider value={interview.sessionId}>
       <motion.div
       className="space-y-6"
       initial={{ opacity: 0, y: 20 }}
@@ -96,6 +98,7 @@ export default function InterviewDetailPanel({ interview }: InterviewDetailPanel
         toggleQuestion={toggleQuestion}
       />
     </motion.div>
+    </SessionAssetContext.Provider>
   );
 }
 

@@ -38,6 +38,15 @@ public class PracticeSessionEntity {
     // 创建请求幂等键（仅文字练习创建链路使用）
     @Column(name = "request_id", unique = true, length = 64)
     private String requestId;
+
+    @Column(name = "analysis_task_id", length = 36)
+    private String analysisTaskId;
+
+    @Column(name = "source_analysis_task_id", length = 36)
+    private String sourceAnalysisTaskId;
+
+    @Column(name = "answers_revision", nullable = false)
+    private long answersRevision;
     
     // 练习学科
     @Column(length = 64)
@@ -109,6 +118,15 @@ public class PracticeSessionEntity {
     // 评估错误信息
     @Column(length = 500)
     private String evaluateError;
+
+    @Column(name = "evaluate_task_id", length = 36)
+    private String evaluateTaskId;
+
+    @Column(name = "evaluate_task_owner_id")
+    private Long evaluateTaskOwnerId;
+
+    @Column(name = "evaluate_execution_count", nullable = false)
+    private int evaluateExecutionCount;
 
     // 批改执行代次与心跳，用于识别崩溃后永久 PROCESSING
     @Column(name = "evaluate_attempt_id", length = 36)
@@ -323,6 +341,14 @@ public class PracticeSessionEntity {
 
     public void setEvaluateError(String evaluateError) {
         this.evaluateError = evaluateError;
+    }
+
+    public String getEvaluateTaskId() {
+        return evaluateTaskId;
+    }
+
+    public void setEvaluateTaskId(String evaluateTaskId) {
+        this.evaluateTaskId = evaluateTaskId;
     }
 
     public String getLlmProvider() {

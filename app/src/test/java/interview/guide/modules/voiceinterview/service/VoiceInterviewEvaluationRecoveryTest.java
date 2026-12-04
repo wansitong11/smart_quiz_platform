@@ -129,6 +129,8 @@ class VoiceInterviewEvaluationRecoveryTest {
             eq(AsyncTaskStatus.PROCESSING),
             any(LocalDateTime.class)
         )).thenReturn(List.of());
+        when(sessionRepository.touchStalePendingEvaluation(eq(3L),
+            any(LocalDateTime.class), any(LocalDateTime.class))).thenReturn(1);
 
         int cleaned = voiceInterviewService.cleanupStaleSessions();
 

@@ -66,7 +66,7 @@ class PaperExtractionRecoverySchedulerTest {
     when(resumeRepository.touchQueuedAnalyzeForRecovery(
         eq(1L), any(LocalDateTime.class), any(LocalDateTime.class))).thenReturn(1);
     when(resumeRepository.findById(1L)).thenReturn(Optional.of(paper));
-    when(producer.sendExtractTask(1L)).thenReturn(true);
+    when(producer.sendExtractTask(1L, "task-1")).thenReturn(true);
 
     scheduler.recoverStuckTasks();
 
@@ -76,7 +76,7 @@ class PaperExtractionRecoverySchedulerTest {
         eq(AsyncTaskStatus.PROCESSING), any(LocalDateTime.class), any(Pageable.class));
     verify(resumeRepository, never()).findStaleByAnalysisStatus(
         any(AsyncTaskStatus.class), any(LocalDateTime.class), any(Pageable.class));
-    verify(producer).sendExtractTask(1L);
+    verify(producer).sendExtractTask(1L, "task-1");
   }
 
   @Test
@@ -91,7 +91,7 @@ class PaperExtractionRecoverySchedulerTest {
 
     scheduler.recoverStuckTasks();
 
-    verify(producer, never()).sendExtractTask(any());
+    verify(producer, never()).sendExtractTask(any(), any());
   }
 
   @Test
@@ -109,7 +109,7 @@ class PaperExtractionRecoverySchedulerTest {
         eq(2L), any(LocalDateTime.class), any(LocalDateTime.class))).thenReturn(1);
     when(resumeRepository.findById(2L)).thenReturn(Optional.of(paper));
     AtomicReference<AiCallContextHolder.AiCallContext> sentContext = new AtomicReference<>();
-    when(producer.sendExtractTask(2L)).thenAnswer(invocation -> {
+    when(producer.sendExtractTask(2L, "task-1")).thenAnswer(invocation -> {
       sentContext.set(AiCallContextHolder.get());
       return true;
     });
@@ -118,7 +118,7 @@ class PaperExtractionRecoverySchedulerTest {
 
     verify(resumeRepository).resetStaleAnalyzeProcessing(
         eq(2L), any(LocalDateTime.class), any(LocalDateTime.class));
-    verify(producer).sendExtractTask(2L);
+    verify(producer).sendExtractTask(2L, "task-1");
     assertThat(sentContext.get()).isNotNull();
     assertThat(sentContext.get().userId()).isEqualTo(42L);
     assertThat(sentContext.get().feature()).isEqualTo(AiFeature.PAPER_EXTRACTION);
@@ -127,6 +127,7 @@ class PaperExtractionRecoverySchedulerTest {
   private PracticePaperEntity paper(Long id) {
     PracticePaperEntity paper = new PracticePaperEntity();
     paper.setId(id);
+    paper.setAnalysisTaskId("task-1");
     paper.setRecognitionStatus(RecognitionStatus.EXTRACTING);
     paper.setResumeText("正文");
     paper.setAnalysisStatus(AsyncTaskStatus.PENDING);

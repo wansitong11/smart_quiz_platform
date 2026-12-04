@@ -16,7 +16,8 @@ import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.interview.service.AnswerEvaluationService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
-import interview.guide.modules.quiz.service.WrongQuestionBookService;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.EvaluationAccess;
+import interview.guide.modules.interview.service.InterviewEvaluationFinishService;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import lombok.extern.slf4j.Slf4j;
 import org.redisson.api.stream.StreamMessageId;
@@ -46,7 +47,7 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
     private final InterviewPersistenceService persistenceService;
     private final ObjectMapper objectMapper;
     private final LlmProviderRegistry llmProviderRegistry;
-    private final WrongQuestionBookService wrongQuestionBookService;
+    private final InterviewEvaluationFinishService finishService;
 
     public EvaluateStreamConsumer(
         RedisService redisService,
@@ -56,7 +57,7 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
         InterviewPersistenceService persistenceService,
         ObjectMapper objectMapper,
         LlmProviderRegistry llmProviderRegistry,
-        WrongQuestionBookService wrongQuestionBookService
+        InterviewEvaluationFinishService finishService
     ) {
         super(redisService, workerRegistry);
         this.sessionRepository = sessionRepository;
@@ -64,14 +65,10 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
         this.persistenceService = persistenceService;
         this.objectMapper = objectMapper;
         this.llmProviderRegistry = llmProviderRegistry;
-        this.wrongQuestionBookService = wrongQuestionBookService;
+        this.finishService = finishService;
     }
 
-    record EvaluatePayload(String sessionId, String attemptId) {
-        EvaluatePayload(String sessionId) {
-            this(sessionId, UUID.randomUUID().toString());
-        }
-    }
+    record EvaluatePayload(String sessionId, String taskId, String attemptId) {}
 
     @Override
     protected String taskDisplayName() {
@@ -106,11 +103,12 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
     @Override
     protected EvaluatePayload parsePayload(StreamMessageId messageId, Map<String, String> data) {
         String sessionId = data.get(AsyncTaskStreamConstants.FIELD_SESSION_ID);
-        if (sessionId == null) {
+        String taskId = data.get("evaluateTaskId");
+        if (sessionId == null || taskId == null || taskId.isBlank()) {
             log.warn("消息格式错误，跳过: messageId={}", messageId);
             return null;
         }
-        return new EvaluatePayload(sessionId, UUID.randomUUID().toString());
+        return new EvaluatePayload(sessionId, taskId, UUID.randomUUID().toString());
     }
 
     @Override
@@ -132,8 +130,14 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
 
     @Override
     protected boolean tryMarkProcessing(EvaluatePayload payload) {
-        return sessionRepository.tryMarkEvaluateProcessing(
-            payload.sessionId(), payload.attemptId(), LocalDateTime.now()) == 1;
+        int limit = AsyncTaskStreamConstants.MAX_RETRY_COUNT + 1;
+        if (sessionRepository.claimEvaluateTask(
+            payload.sessionId(), payload.taskId(), payload.attemptId(), LocalDateTime.now(), limit) == 1) {
+            return true;
+        }
+        sessionRepository.failExhaustedEvaluateTask(payload.sessionId(), payload.taskId(), limit,
+            "自动评分执行次数已达上限，请联系管理员核对");
+        return false;
     }
 
     @Override
@@ -165,15 +169,17 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
         ChatClient chatClient = llmProviderRegistry.getChatClientOrDefault(provider);
 
         String resumeText = session.getResume() != null ? session.getResume().getResumeText() : "";
-        InterviewReportDTO report = evaluationService.evaluateInterview(chatClient, sessionId, resumeText, questions);
-        persistenceService.saveReport(sessionId, report);
+        InterviewReportDTO report = evaluationService.evaluateInterview(chatClient, sessionId, resumeText, questions,
+            new EvaluationAccess(sessionId, payload.taskId(), payload.attemptId()));
         heartbeat(payload);
-        wrongQuestionBookService.recordAttemptResults(sessionId);
+        finishService.finish(sessionId, payload.attemptId(), report);
     }
 
     private void heartbeat(EvaluatePayload payload) {
-        sessionRepository.heartbeatEvaluateProcessing(
-            payload.sessionId(), payload.attemptId(), LocalDateTime.now());
+        if (sessionRepository.heartbeatEvaluateProcessing(
+            payload.sessionId(), payload.attemptId(), LocalDateTime.now()) != 1) {
+            throw new BusinessException(ErrorCode.INTERNAL_ERROR, "批改任务执行权已失效");
+        }
     }
 
   static void assertPaperContentRevision(PracticeSessionEntity session) {
@@ -191,19 +197,18 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
 
     @Override
     protected void markCompleted(EvaluatePayload payload) {
-        sessionRepository.completeEvaluateIfProcessing(payload.sessionId());
     }
 
     @Override
     protected void markFailed(EvaluatePayload payload, String error) {
         sessionRepository.failEvaluateIfProcessing(
-            payload.sessionId(), truncateError(error));
+            payload.sessionId(), payload.attemptId(), truncateError(error));
     }
 
     @Override
     protected void retryMessage(EvaluatePayload payload, int retryCount) {
         String sessionId = payload.sessionId();
-        int reset = sessionRepository.resetEvaluateToPending(sessionId);
+        int reset = sessionRepository.resetEvaluateToPending(sessionId, payload.attemptId());
         if (reset != 1) {
             log.warn("评估重试重置失败，ACK 丢弃: sessionId={}, retryCount={}",
                 sessionId, retryCount);
@@ -212,6 +217,7 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
         try {
             Map<String, String> message = new LinkedHashMap<>();
             message.put(AsyncTaskStreamConstants.FIELD_SESSION_ID, sessionId);
+            message.put("evaluateTaskId", payload.taskId());
             message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(retryCount));
             message.putAll(aiContextMessageFields());
 
@@ -224,8 +230,6 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
 
         } catch (Exception e) {
             log.error("重试入队失败: sessionId={}, error={}", sessionId, e.getMessage(), e);
-            sessionRepository.failEvaluateIfPending(
-                sessionId, truncateError("重试入队失败: " + e.getMessage()));
         }
     }
 

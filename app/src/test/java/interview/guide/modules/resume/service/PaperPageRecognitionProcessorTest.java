@@ -4,6 +4,8 @@ import interview.guide.common.async.BoundedExecutor;
 import interview.guide.common.async.BoundedExecutorFactory;
 import interview.guide.common.async.ExecutorRejectedException;
 import interview.guide.common.exception.BusinessException;
+import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.model.PageAssetGeometry;
 import interview.guide.modules.resume.model.PageRecognition;
 import interview.guide.modules.resume.model.PageRecognitionGeometrySnapshot;
@@ -11,6 +13,7 @@ import interview.guide.modules.resume.model.PageSource;
 import interview.guide.modules.resume.model.PageStatus;
 import interview.guide.modules.resume.model.PaperPageEntity;
 import interview.guide.modules.resume.repository.PaperPageRepository;
+import interview.guide.modules.resume.repository.PaperAssetRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -18,12 +21,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -50,6 +55,8 @@ class PaperPageRecognitionProcessorTest {
   private PaperPageRepository pageRepository;
   private ResumeRepository resumeRepository;
   private PaperAssetService assetService;
+  private PaperRecognitionPagePublishService pagePublisher;
+  private final RecognitionExecution execution = new RecognitionExecution("task", "attempt", 42L);
   private List<BoundedExecutor> executors;
 
   @BeforeEach
@@ -57,6 +64,23 @@ class PaperPageRecognitionProcessorTest {
     pageRepository = mock(PaperPageRepository.class);
     resumeRepository = mock(ResumeRepository.class);
     assetService = mock(PaperAssetService.class);
+    var paper = new PracticePaperEntity();
+    paper.setOwnerId(42L);
+    paper.setRecognitionTaskOwnerId(42L);
+    paper.setRecognitionTaskId("task");
+    paper.setRecognitionAttemptId("attempt");
+    paper.setRecognitionStatus(RecognitionStatus.PROCESSING);
+    when(resumeRepository.findByIdForUpdate(anyLong())).thenReturn(Optional.of(paper));
+    when(pageRepository.existsByPaperIdAndPageNoAndStatusAndRecognitionAttemptId(
+        anyLong(), anyInt(), any(), anyString())).thenReturn(true);
+    when(pageRepository.findByPaperIdAndPageNo(anyLong(), anyInt())).thenAnswer(invocation -> {
+      PaperPageEntity stored = page(invocation.getArgument(1));
+      stored.setId(((Integer) invocation.getArgument(1)).longValue());
+      return Optional.of(stored);
+    });
+    pagePublisher = new PaperRecognitionPagePublishService(resumeRepository, pageRepository,
+        mock(PaperAssetRepository.class), mock(JdbcTemplate.class), mock(PaperContentGuard.class),
+        new ObjectMapper());
     executors = new ArrayList<>();
     when(pageRepository.claimPage(anyLong(), anyInt(), anyString(), any()))
         .thenReturn(1);
@@ -87,7 +111,7 @@ class PaperPageRecognitionProcessorTest {
     };
 
     CompletableFuture<Void> processing = CompletableFuture.runAsync(() ->
-        processor.process(1L, List.of(page(1), page(2)), recognizer, () -> {
+        processor.process(1L, execution, List.of(page(1), page(2)), recognizer, () -> {
         }));
 
     assertThat(bothStarted.await(1, TimeUnit.SECONDS)).isTrue();
@@ -110,7 +134,7 @@ class PaperPageRecognitionProcessorTest {
       return recognized("第 2 页正文");
     };
 
-    processor.process(1L, List.of(page(1), page(2)), recognizer, () -> {
+    processor.process(1L, execution, List.of(page(1), page(2)), recognizer, () -> {
     });
 
     verify(pageRepository).markPageFailedIfClaimed(
@@ -127,7 +151,7 @@ class PaperPageRecognitionProcessorTest {
     PaperPageEntity ready = page(1);
     ready.setStatus(PageStatus.READY);
 
-    processor.process(1L, List.of(ready), (page, attemptId) -> {
+    processor.process(1L, execution, List.of(ready), (page, attemptId) -> {
       throw new AssertionError("READY 页不应进入识别");
     }, () -> {
     });
@@ -158,7 +182,7 @@ class PaperPageRecognitionProcessorTest {
     converged.setStatus(PageStatus.READY);
     when(pageRepository.findByPaperIdOrderByPageNoAsc(1L)).thenReturn(List.of(converged));
 
-    processor.process(1L, List.of(pending), (page, attemptId) -> {
+    processor.process(1L, execution, List.of(pending), (page, attemptId) -> {
       throw new AssertionError("TEXT 页不应进入图片识别");
     }, () -> {
     });
@@ -185,7 +209,7 @@ class PaperPageRecognitionProcessorTest {
     assertThat(started.await(1, TimeUnit.SECONDS)).isTrue();
 
     assertThatThrownBy(() -> processor.process(
-        1L, List.of(page(1), page(2)), (page, attemptId) -> recognized("ok"), () -> {
+        1L, execution, List.of(page(1), page(2)), (page, attemptId) -> recognized("ok"), () -> {
         }))
         .isInstanceOf(ExecutorRejectedException.class);
 
@@ -223,10 +247,10 @@ class PaperPageRecognitionProcessorTest {
         anyLong(), anyInt(), anyString(), any(), anyBoolean(), any(), any(), any(), any()))
         .thenReturn(0);
 
-    processor.process(1L, List.of(page(1)), (page, attemptId) -> recognized("正文"), () -> {
+    processor.process(1L, execution, List.of(page(1)), (page, attemptId) -> recognized("正文"), () -> {
     });
 
-    verify(assetService).deleteBySourceAttemptId(eq(1L), anyString());
+    verify(assetService, never()).deleteBySourceAttemptId(eq(1L), anyString());
   }
 
   private PaperPageRecognitionProcessor processor(BoundedExecutor executor) {
@@ -236,7 +260,7 @@ class PaperPageRecognitionProcessorTest {
     PaperRecognitionStateService stateService =
         new PaperRecognitionStateService(pageRepository, resumeRepository);
     return new PaperPageRecognitionProcessor(
-        pageRepository, stateService, assetService, executor, properties, new ObjectMapper());
+        pageRepository, stateService, pagePublisher, assetService, executor, properties, new ObjectMapper());
   }
 
   private PaperPageEntity page(int pageNo) {

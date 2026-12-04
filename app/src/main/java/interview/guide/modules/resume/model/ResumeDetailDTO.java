@@ -27,6 +27,10 @@ public record ResumeDetailDTO(
     AsyncTaskStatus inputStatus,
     String inputError,
     Integer pageCount,
+    String currentAnalysisSessionId,
+    boolean canStartPractice,
+    AnalysisAvailability analysisAvailability,
+    String manualReviewReason,
     List<AnalysisHistoryDTO> analyses,
     List<InterviewHistoryItemDTO> interviews
 ) {

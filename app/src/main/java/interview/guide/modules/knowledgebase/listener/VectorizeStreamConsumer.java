@@ -217,9 +217,6 @@ public class VectorizeStreamConsumer extends AbstractStreamConsumer<VectorizeStr
 
     @Override
     protected void markCompleted(VectorizePayload payload) {
-        // 条件写入：状态已不是 PROCESSING（被恢复/重试路径改写）时 no-op，防止覆盖他人结果
-        knowledgeBaseRepository.completeVectorIfProcessing(
-            payload.kbId(), payload.attemptId(), java.time.LocalDateTime.now());
     }
 
     @Override

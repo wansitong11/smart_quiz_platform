@@ -5,6 +5,9 @@ import interview.guide.common.ai.StructuredOutputInvoker;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.file.FileStorageService;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
+import interview.guide.modules.practice.service.EvaluationAssetReadService;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.AuthorizedAssets;
+import interview.guide.modules.practice.port.PaperAssetPort;
 import interview.guide.modules.interview.service.VisualQuestionEvaluationService.VisualGradeDTO;
 import interview.guide.modules.resume.model.PaperAssetEntity;
 import interview.guide.modules.resume.model.PaperPageEntity;
@@ -28,10 +31,13 @@ import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -52,6 +58,8 @@ class VisualQuestionEvaluationServiceTest {
   private PageImageNormalizer imageNormalizer;
   @Mock
   private ChatClient chatClient;
+  @Mock
+  private EvaluationAssetReadService evaluationAssets;
 
   private VisualQuestionEvaluationService service;
 
@@ -62,6 +70,7 @@ class VisualQuestionEvaluationServiceTest {
         structuredOutputInvoker,
         new PaperAssetAdapter(assetService, pageRepository, imageNormalizer),
         storageService,
+        evaluationAssets,
         new DefaultResourceLoader()
     );
   }
@@ -96,6 +105,36 @@ class VisualQuestionEvaluationServiceTest {
     service.grade(16L, visualQuestion(), List.of());
 
     assertThat(capturedMedia()).hasSize(1);
+  }
+
+  @Test
+  @DisplayName("历史评分只传授权的冻结素材，不按当前页号加载整页")
+  void historicalEvaluationUsesAuthorizedAssetsOnly() {
+    AuthorizedAssets access = mock(AuthorizedAssets.class);
+    when(evaluationAssets.find(access, "p1a1")).thenReturn(Optional.of(
+        new PaperAssetPort.Asset("p1a1", "FIGURE", "STEM", new byte[] {1, 2, 3})));
+    when(providerRegistry.getDefaultVisionChatClient()).thenReturn(chatClient);
+    stubInvoker();
+
+    service.grade(16L, visualQuestion(), List.of("p1a1"), access);
+
+    assertThat(capturedMedia()).hasSize(1);
+    verify(pageRepository, never()).findByPaperIdAndPageNo(any(), anyInt());
+    verify(storageService, never()).downloadFile(any());
+    verify(assetService, never()).find(any(), any());
+  }
+
+  @Test
+  @DisplayName("历史素材未授权时只转人工复核，不读取当前整页兜底")
+  void unprovenHistoryDoesNotFallbackToCurrentPage() {
+    AuthorizedAssets access = mock(AuthorizedAssets.class);
+
+    VisualGradeDTO result = service.grade(16L, visualQuestion(), List.of("unreferenced"), access);
+
+    assertThat(result.needsManualReview()).isTrue();
+    verify(pageRepository, never()).findByPaperIdAndPageNo(any(), anyInt());
+    verify(storageService, never()).downloadFile(any());
+    verify(providerRegistry, never()).getDefaultVisionChatClient();
   }
 
   private void stubInvoker() {

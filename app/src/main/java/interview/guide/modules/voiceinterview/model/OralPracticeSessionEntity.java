@@ -100,6 +100,12 @@ public class OralPracticeSessionEntity {
     @Enumerated(EnumType.STRING)
     private AsyncTaskStatus evaluateStatus;
 
+    @Column(name = "evaluate_attempt_id", length = 36)
+    private String evaluateAttemptId;
+
+    @Column(name = "evaluate_completed_attempt_id", length = 36)
+    private String evaluateCompletedAttemptId;
+
     @Column(name = "evaluate_error", length = 500)
     private String evaluateError;
 

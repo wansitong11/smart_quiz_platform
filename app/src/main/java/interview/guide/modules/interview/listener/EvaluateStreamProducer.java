@@ -47,6 +47,10 @@ public class EvaluateStreamProducer extends AbstractStreamProducer<String> imple
         sendTask(sessionId);
     }
 
+    public boolean sendPendingTask(String sessionId) {
+        return sendTask(sessionId);
+    }
+
     @Override
     protected String taskDisplayName() {
         return "评估";
@@ -61,6 +65,11 @@ public class EvaluateStreamProducer extends AbstractStreamProducer<String> imple
     protected Map<String, String> buildMessage(String sessionId) {
         Map<String, String> message = new LinkedHashMap<>();
         message.put(AsyncTaskStreamConstants.FIELD_SESSION_ID, sessionId);
+        String taskId = sessionRepository.findBySessionId(sessionId)
+            .map(session -> session.getEvaluateTaskId())
+            .filter(id -> !id.isBlank())
+            .orElseThrow(() -> new IllegalStateException("评分任务缺少逻辑任务标识"));
+        message.put("evaluateTaskId", taskId);
         message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0");
 
         AiCallContext context = AiCallContextHolder.get();
@@ -85,8 +94,7 @@ public class EvaluateStreamProducer extends AbstractStreamProducer<String> imple
 
     @Override
     protected void onSendFailed(String sessionId, String error) {
-        transactionalExecutor.runRequiresNew(
-            () -> updateEvaluateStatus(sessionId, AsyncTaskStatus.FAILED, truncateError(error)));
+        log.warn("评分投递失败，待投递记录将继续重试: sessionId={}", sessionId);
     }
 
     /**

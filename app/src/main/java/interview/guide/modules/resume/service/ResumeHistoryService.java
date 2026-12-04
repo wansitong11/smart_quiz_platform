@@ -2,13 +2,18 @@ package interview.guide.modules.resume.service;
 
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
+import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.infrastructure.export.PdfExportService;
 import interview.guide.modules.resume.mapper.ResumeMapper;
 import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
+import interview.guide.modules.resume.model.AnalysisAvailability;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
 import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.common.model.AsyncTaskStatus;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.model.ResumeListItemDTO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,6 +25,8 @@ import tools.jackson.databind.ObjectMapper;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
+import java.util.Objects;
+import java.util.Set;
 
 /**
  * 简历历史服务
@@ -35,6 +42,8 @@ public class ResumeHistoryService {
     private final PdfExportService pdfExportService;
     private final ObjectMapper objectMapper;
     private final ResumeMapper resumeMapper;
+    private final OwnerScope ownerScope;
+    private final PaperExtractionAvailability extractionAvailability;
 
     /**
      * 获取所有简历列表
@@ -90,9 +99,48 @@ public class ResumeHistoryService {
             .map(resumePersistenceService::toAnalysisHistoryDTO)
             .toList();
 
-        List<InterviewHistoryItemDTO> interviewHistory = resumeMapper.toInterviewHistoryList(
-            interviewPersistenceService.findByResumeId(id)
-        );
+        List<PracticeSessionEntity> sessions = interviewPersistenceService.findByResumeId(id);
+        List<InterviewHistoryItemDTO> interviewHistory = resumeMapper.toInterviewHistoryList(sessions);
+        // 可用性核对：当前任务命中 → AVAILABLE；历史已完成试卷（analysis_task_id 为空）核对通过 →
+        // LEGACY_UNVERIFIED（复用原会话作答并看摘要，不回填任务身份、不自动重切）；其余 →
+        // MANUAL_REVIEW_REQUIRED（人工核对提示）。
+        PaperExtractionAvailability.ReviewOutcome availability =
+            extractionAvailability.review(resume, sessions, analyses);
+        String currentSessionId = availability.session() == null
+            ? null : availability.session().getSessionId();
+        Long viewerId = ownerScope.currentUserId();
+        Set<String> answered = interviewPersistenceService.findPaperSessionIdsWithAnswers(id);
+        boolean ownsPaper = viewerId != null && Objects.equals(viewerId, resume.getOwnerId());
+        boolean outdatedActive = sessions.stream().anyMatch(session -> "PAPER".equals(session.getSourceType())
+            && Objects.equals(session.getOwnerId(), viewerId)
+            && (session.getStatus() == PracticeSessionEntity.SessionStatus.IN_PROGRESS
+                || (session.getStatus() == PracticeSessionEntity.SessionStatus.CREATED
+                    && answered.contains(session.getSessionId())))
+            && !Objects.equals(session.getPaperContentRevision(), resume.getContentRevision()));
+        boolean resumable = sessions.stream().anyMatch(session -> "PAPER".equals(session.getSourceType())
+            && Objects.equals(session.getOwnerId(), viewerId)
+            && answered.contains(session.getSessionId())
+            && (session.getStatus() == PracticeSessionEntity.SessionStatus.CREATED
+                || session.getStatus() == PracticeSessionEntity.SessionStatus.IN_PROGRESS)
+            && Objects.equals(session.getPaperContentRevision(), resume.getContentRevision()));
+        boolean legacyCompleted = availability.availability() == AnalysisAvailability.LEGACY_UNVERIFIED
+            && availability.session() != null
+            && (availability.session().getStatus() == PracticeSessionEntity.SessionStatus.COMPLETED
+                || availability.session().getStatus() == PracticeSessionEntity.SessionStatus.EVALUATED);
+        boolean canCreate = currentSessionId != null
+            && !legacyCompleted
+            && resume.getInputStatus() == AsyncTaskStatus.COMPLETED
+            && (resume.getRecognitionStatus() == RecognitionStatus.NONE
+                || resume.getRecognitionStatus() == RecognitionStatus.READY);
+        boolean canStart = ownsPaper && !outdatedActive && (resumable || canCreate);
+        // 可用性结论只在试卷已切完时给出；未完成（还在切题/失败）保持 null，不提前下人工核对结论。
+        AnalysisAvailability analysisAvailability = resume.getAnalysisStatus() == AsyncTaskStatus.COMPLETED
+            ? availability.availability() : null;
+        // 人工核对原因只对历史已完成试卷透出固定提示；当前任务结果不完整沿用前端原文案，不在 DTO 里造新原因。
+        String manualReviewReason = analysisAvailability == AnalysisAvailability.MANUAL_REVIEW_REQUIRED
+            && resume.getAnalysisTaskId() == null
+            ? PaperExtractionAvailability.LEGACY_MANUAL_REVIEW_MESSAGE
+            : null;
 
         return new ResumeDetailDTO(
             resume.getId(),
@@ -110,6 +158,10 @@ public class ResumeHistoryService {
             resume.getInputStatus(),
             resume.getInputError(),
             resume.getPageCount(),
+            currentSessionId,
+            canStart,
+            analysisAvailability,
+            manualReviewReason,
             analysisHistory,
             interviewHistory
         );

@@ -12,6 +12,9 @@ import interview.guide.infrastructure.file.FileStorageService;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.port.PaperAssetPort;
 import interview.guide.modules.practice.port.PaperAssetPort.Asset;
+import interview.guide.modules.practice.service.EvaluationAssetReadService;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.EvaluationAccess;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.AuthorizedAssets;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.content.Media;
@@ -27,6 +30,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 依赖图形的主观题批改：把原图和学生文字描述一起交给视觉模型。
@@ -42,6 +46,7 @@ public class VisualQuestionEvaluationService {
   private final StructuredOutputInvoker structuredOutputInvoker;
   private final PaperAssetPort assetService;
   private final FileStorageService storageService;
+  private final EvaluationAssetReadService evaluationAssets;
   private final PromptTemplate systemPrompt;
   private final PromptTemplate userPrompt;
   private final BeanOutputConverter<VisualGradeDTO> outputConverter =
@@ -52,12 +57,14 @@ public class VisualQuestionEvaluationService {
       StructuredOutputInvoker structuredOutputInvoker,
       PaperAssetPort assetService,
       FileStorageService storageService,
+      EvaluationAssetReadService evaluationAssets,
       ResourceLoader resourceLoader
   ) throws IOException {
     this.providerRegistry = providerRegistry;
     this.structuredOutputInvoker = structuredOutputInvoker;
     this.assetService = assetService;
     this.storageService = storageService;
+    this.evaluationAssets = evaluationAssets;
     this.systemPrompt = new PromptTemplate(read(resourceLoader,
         "classpath:prompts/paper-visual-question-evaluation-system.st"));
     this.userPrompt = new PromptTemplate(read(resourceLoader,
@@ -85,11 +92,16 @@ public class VisualQuestionEvaluationService {
 
   public VisualGradeDTO grade(Long paperId, InterviewQuestionDTO question,
                               List<String> assetIds) {
+    return grade(paperId, question, assetIds, null);
+  }
+
+  public VisualGradeDTO grade(Long paperId, InterviewQuestionDTO question,
+                              List<String> assetIds, AuthorizedAssets access) {
     if (question.userAnswer() == null || question.userAnswer().isBlank()) {
       return VisualGradeDTO.unanswered(question.questionIndex());
     }
 
-    LoadedMedia loadedMedia = loadMedia(paperId, question, assetIds);
+    LoadedMedia loadedMedia = loadMedia(paperId, question, assetIds, access);
     if (loadedMedia.media().isEmpty()) {
       return VisualGradeDTO.manualReview(question.questionIndex(),
           "题目图片不可用，无法自动判断，请在报告中人工复核。");
@@ -118,6 +130,10 @@ public class VisualQuestionEvaluationService {
         result.needsManualReview(),
         result.confidence() == null ? 0 : Math.max(0, Math.min(100, result.confidence()))
     );
+  }
+
+  public Optional<AuthorizedAssets> authorize(EvaluationAccess access) {
+    return evaluationAssets.authorize(access);
   }
 
   private VisualGradeDTO invokeVisualGrade(
@@ -169,7 +185,7 @@ public class VisualQuestionEvaluationService {
   }
 
   private LoadedMedia loadMedia(Long paperId, InterviewQuestionDTO question,
-                                List<String> assetIds) {
+                                List<String> assetIds, AuthorizedAssets access) {
     List<Media> media = new ArrayList<>();
     StringBuilder guide = new StringBuilder();
     LinkedHashSet<String> unique = new LinkedHashSet<>(assetIds == null ? List.of() : assetIds);
@@ -177,7 +193,8 @@ public class VisualQuestionEvaluationService {
       if (assetId == null || assetId.isBlank() || media.size() >= MAX_IMAGES) {
         continue;
       }
-      assetService.find(paperId, assetId).ifPresent(asset -> {
+      (access == null ? assetService.find(paperId, assetId)
+          : evaluationAssets.find(access, assetId)).ifPresent(asset -> {
         media.add(toMedia(asset));
         guide.append("图片 ").append(media.size())
             .append("：asset=").append(asset.key())
@@ -185,6 +202,9 @@ public class VisualQuestionEvaluationService {
             .append("，role=").append(nullToEmpty(asset.role()))
             .append('\n');
       });
+    }
+    if (access != null) {
+      return new LoadedMedia(List.copyOf(media), guide.toString());
     }
     Integer pageNo = question.sourcePageFrom();
     if (pageNo != null && media.size() < MAX_IMAGES) {

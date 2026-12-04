@@ -20,8 +20,13 @@ public record BatchSubmitAnswerRequest(
     @NotEmpty(message = "答案列表不能为空")
     @Size(max = 200, message = "单次交卷题目数过多")
     @Valid
-    List<AnswerItem> answers
+    List<AnswerItem> answers,
+    Long expectedRevision
 ) {
+
+    public BatchSubmitAnswerRequest(List<AnswerItem> answers) {
+        this(answers, null);
+    }
 
     /**
      * 单题作答。

@@ -28,6 +28,7 @@ import java.time.LocalDateTime;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * 面试持久化服务
@@ -83,6 +84,17 @@ public class InterviewPersistenceService {
                                                         String requestId) {
         return saveSessionInternal(sessionId, resumeId, totalQuestions, paperTree, llmProvider,
             skillId, difficulty, "NORMAL", null, null, requestId);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public PracticeSessionEntity saveExtractionSession(String sessionId, Long paperId,
+                                                       int totalQuestions, PaperTree paperTree,
+                                                       String skillId, String difficulty,
+                                                       String subjectCategory, String taskId) {
+        PracticeSessionEntity session = saveSessionInternal(sessionId, paperId, totalQuestions,
+            paperTree, null, skillId, difficulty, "PAPER", null, subjectCategory, null);
+        session.setAnalysisTaskId(taskId);
+        return sessionRepository.save(session);
     }
 
     /**
@@ -167,6 +179,9 @@ public class InterviewPersistenceService {
             session.setSkillId(skillId != null ? skillId : InterviewDefaults.SKILL_ID);
             session.setDifficulty(difficulty != null ? difficulty : InterviewDefaults.DIFFICULTY);
             session.setSourceType(sourceType != null ? sourceType : "NORMAL");
+            if ("PAPER".equals(session.getSourceType())) {
+                session.setSourceAnalysisTaskId(paperOpt.map(PracticePaperEntity::getAnalysisTaskId).orElse(null));
+            }
             session.setKnowledgeBaseId(knowledgeBaseId);
             session.setSubjectCategory(subjectCategory);
             session.setPaperContentRevision(
@@ -493,6 +508,10 @@ public class InterviewPersistenceService {
      */
     public List<PracticeSessionEntity> findByResumeId(Long resumeId) {
         return sessionRepository.findByResumeIdOrderByCreatedAtDesc(resumeId);
+    }
+
+    public Set<String> findPaperSessionIdsWithAnswers(Long paperId) {
+        return Set.copyOf(sessionRepository.findPaperSessionIdsWithAnswers(paperId));
     }
 
     /**

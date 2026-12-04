@@ -282,6 +282,25 @@ class KnowledgeBaseVectorServiceTest {
         }
 
         @Test
+        @DisplayName("写入前先清理同库遗留临时向量，晋升前再兜底清理一次")
+        void testOrphanTempVectorsCleanedBeforeWriteAndPromotion() {
+            // Given: 同一知识库里残留着上一个被强杀任务写入的临时向量
+            Long knowledgeBaseId = 7L;
+            String content = generateLongContent(10);
+
+            // When
+            vectorService.vectorizeAndStore(knowledgeBaseId, content);
+
+            // Then: 写新块之前先清理遗留临时向量，晋升正式向量之前再兜底清理一次
+            var inOrder = inOrder(vectorRepository, vectorStore);
+            inOrder.verify(vectorRepository).deleteOrphanTempVectors(eq(knowledgeBaseId), anyString());
+            inOrder.verify(vectorStore, atLeastOnce()).add(anyList());
+            inOrder.verify(vectorRepository).deleteByKnowledgeBaseId(knowledgeBaseId);
+            inOrder.verify(vectorRepository).deleteOrphanTempVectors(eq(knowledgeBaseId), anyString());
+            inOrder.verify(vectorRepository).promoteVectorJob(eq(knowledgeBaseId), anyString());
+        }
+
+        @Test
         @DisplayName("向量写入失败时清理临时数据且不删除旧数据")
         void testVectorizeFailureKeepsOldVectors() {
             // Given: 使用足够长的内容确保产生 chunks

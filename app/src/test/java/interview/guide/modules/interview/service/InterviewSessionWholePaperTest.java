@@ -8,6 +8,10 @@ import interview.guide.common.ai.AiCostControl;
 import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
+import interview.guide.common.transaction.TransactionalExecutor;
+import interview.guide.modules.practice.service.EvaluationSubmissionService;
+import interview.guide.modules.practice.service.PaperDraftService;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.infrastructure.redis.InterviewSessionCache.CachedSession;
 import interview.guide.infrastructure.redis.RedisService;
@@ -40,6 +44,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -63,6 +68,8 @@ class InterviewSessionWholePaperTest {
   private RedisService redisService;
   @Mock
   private AiCostControl aiCostControl;
+  @Mock
+  private EvaluationSubmissionService evaluationSubmissionService;
 
   private ObjectMapper objectMapper;
   private InterviewSessionService service;
@@ -77,8 +84,13 @@ class InterviewSessionWholePaperTest {
         evaluateStreamProducer,
         questionGenStreamProducer,
         redisService,
-        aiCostControl
+        aiCostControl,
+        new TransactionalExecutor(),
+        evaluationSubmissionService,
+        org.mockito.Mockito.mock(PaperDraftService.class)
     );
+    org.mockito.Mockito.lenient().when(evaluationSubmissionService.lockForSubmission(anyString()))
+        .thenReturn(new PracticeSessionEntity());
     when(redisService.executeWithLock(anyString(), anyLong(), any(TimeUnit.class), any()))
         .thenAnswer(invocation -> {
           RedisService.LockedOperation<?> operation = invocation.getArgument(3);
@@ -105,7 +117,6 @@ class InterviewSessionWholePaperTest {
     @DisplayName("整卷提交后批量落库、置为 COMPLETED 并投递批改任务")
     void shouldSubmitWholePaper() {
       givenCachedSession(SessionStatus.CREATED, 3);
-      when(persistenceService.tryMarkEvaluatePendingIfIdle(SESSION_ID)).thenReturn(true);
       List<BatchSubmitAnswerRequest.AnswerItem> items = List.of(
           new BatchSubmitAnswerRequest.AnswerItem(0, null, null, "A"),
           new BatchSubmitAnswerRequest.AnswerItem(2, null, null, "解答过程：……")
@@ -128,7 +139,7 @@ class InterviewSessionWholePaperTest {
 
       verify(sessionCache).updateSessionStatus(SESSION_ID, SessionStatus.COMPLETED);
       verify(sessionCache).updateCurrentIndex(SESSION_ID, 3);
-      verify(persistenceService).tryMarkEvaluatePendingIfIdle(SESSION_ID);
+      verify(evaluationSubmissionService).prepare(SESSION_ID);
       verify(evaluateStreamProducer).sendEvaluateTask(SESSION_ID);
       verify(redisService).executeWithLock(
           eq("interview:session:write:" + SESSION_ID), eq(3L), eq(TimeUnit.SECONDS), any());
@@ -138,7 +149,6 @@ class InterviewSessionWholePaperTest {
     @DisplayName("跳题（空答案）允许提交，并计入空答案数量")
     void shouldAllowBlankAnswers() {
       givenCachedSession(SessionStatus.CREATED, 3);
-      when(persistenceService.tryMarkEvaluatePendingIfIdle(SESSION_ID)).thenReturn(true);
       List<BatchSubmitAnswerRequest.AnswerItem> items = List.of(
           new BatchSubmitAnswerRequest.AnswerItem(0, null, null, "A"),
           new BatchSubmitAnswerRequest.AnswerItem(1, null, null, "   ")
@@ -155,10 +165,12 @@ class InterviewSessionWholePaperTest {
     @DisplayName("批改已在处理中时不重复投递批改任务")
     void shouldSkipEnqueueWhenEvaluationAlreadyActive() {
       givenCachedSession(SessionStatus.CREATED, 2);
-      when(persistenceService.tryMarkEvaluatePendingIfIdle(SESSION_ID)).thenReturn(false);
+      doThrow(new BusinessException(ErrorCode.INTERVIEW_ALREADY_COMPLETED))
+          .when(evaluationSubmissionService).lockForSubmission(SESSION_ID);
 
-      service.submitWholePaper(SESSION_ID,
-          List.of(new BatchSubmitAnswerRequest.AnswerItem(0, null, null, "A")));
+      assertThatThrownBy(() -> service.submitWholePaper(SESSION_ID,
+          List.of(new BatchSubmitAnswerRequest.AnswerItem(0, null, null, "A"))))
+          .isInstanceOf(BusinessException.class);
 
       verify(persistenceService, never()).updateEvaluateStatus(anyString(), any(), any());
       verify(evaluateStreamProducer, never()).sendEvaluateTask(anyString());

@@ -65,7 +65,8 @@ class PaperAssetBindingServiceTest {
         .extracting(QuestionOption::text)
         .containsOnlyNulls();
     assertThat(result.warnings()).noneMatch(w -> w.startsWith("INVALID_OPTION_OWNER"));
-    verify(assetService).deleteOptionTiles(1L, rowKey);
+    verify(assetService).supersedeOptionTilesExcept(1L, rowKey,
+        List.of(rowKey + ":A", rowKey + ":B", rowKey + ":C", rowKey + ":D"));
   }
 
   @Test
@@ -88,7 +89,8 @@ class PaperAssetBindingServiceTest {
     assertThat(result.root().collectQuestions().getFirst().question().options())
         .extracting(QuestionOption::assetId)
         .containsExactly(currentRowKey + ":A", currentRowKey + ":B");
-    verify(assetService).deleteOptionTiles(1L, currentRowKey);
+    verify(assetService).supersedeOptionTilesExcept(1L, currentRowKey,
+        List.of(currentRowKey + ":A", currentRowKey + ":B"));
   }
 
   @Test

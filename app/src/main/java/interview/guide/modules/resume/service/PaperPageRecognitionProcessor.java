@@ -8,6 +8,7 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.modules.resume.model.PageSource;
 import interview.guide.modules.resume.model.PageStatus;
 import interview.guide.modules.resume.model.PaperPageEntity;
+import interview.guide.modules.resume.model.PaperAssetEntity;
 import interview.guide.modules.resume.model.PageRecognitionGeometrySnapshot;
 import interview.guide.modules.resume.repository.PaperPageRepository;
 import interview.guide.modules.resume.log.PaperFlowLog;
@@ -40,6 +41,7 @@ public class PaperPageRecognitionProcessor {
 
   private final PaperPageRepository pageRepository;
   private final PaperRecognitionStateService recognitionStateService;
+  private final PaperRecognitionPagePublishService pagePublisher;
   private final PaperAssetService assetService;
   private final BoundedExecutor executor;
   private final PaperRecognitionExecutorProperties properties;
@@ -48,6 +50,7 @@ public class PaperPageRecognitionProcessor {
   public PaperPageRecognitionProcessor(
       PaperPageRepository pageRepository,
       PaperRecognitionStateService recognitionStateService,
+      PaperRecognitionPagePublishService pagePublisher,
       PaperAssetService assetService,
       @Qualifier("paperRecognitionExecutor")
       BoundedExecutor executor,
@@ -56,6 +59,7 @@ public class PaperPageRecognitionProcessor {
   ) {
     this.pageRepository = pageRepository;
     this.recognitionStateService = recognitionStateService;
+    this.pagePublisher = pagePublisher;
     this.assetService = assetService;
     this.executor = executor;
     this.properties = properties;
@@ -80,6 +84,7 @@ public class PaperPageRecognitionProcessor {
 
   public void process(
       Long paperId,
+      RecognitionExecution execution,
       List<PaperPageEntity> pages,
       PageRecognizer recognizer,
       Runnable heartbeat
@@ -93,8 +98,8 @@ public class PaperPageRecognitionProcessor {
              PaperFlowLog.open("PAGE_RECOGNITION", paperId, null, null)) {
       PaperFlowLog.event("PAGE_RECOGNITION_BEGIN pages={}, states={}",
           pages.size(), pageStates(pages));
-      processTextPages(paperId, pages);
-      processImagePages(paperId, pages, recognizer, heartbeat);
+      processTextPages(paperId, execution, pages);
+      processImagePages(paperId, execution, pages, recognizer, heartbeat);
       ensureConverged(paperId);
       PaperFlowLog.event("PAGE_RECOGNITION_END status=SUCCESS, durationMs={}",
           elapsedMs(startNanos));
@@ -119,14 +124,13 @@ public class PaperPageRecognitionProcessor {
     }
   }
 
-  private void processTextPages(Long paperId, List<PaperPageEntity> pages) {
+  private void processTextPages(Long paperId, RecognitionExecution execution, List<PaperPageEntity> pages) {
     for (PaperPageEntity page : pages) {
       if (page.getSource() != PageSource.TEXT || page.getStatus() != PageStatus.PENDING) {
         continue;
       }
       String attemptId = UUID.randomUUID().toString();
-      if (pageRepository.claimPage(paperId, page.getPageNo(), attemptId, LocalDateTime.now())
-          != 1) {
+      if (!pagePublisher.claim(paperId, page.getPageNo(), execution, attemptId)) {
         PaperFlowLog.warn("TEXT_PAGE_CLAIM_SKIPPED pageNo={}, status={}, attempt={}",
             page.getPageNo(), page.getStatus(), page.getAttempt());
         continue;
@@ -134,7 +138,7 @@ public class PaperPageRecognitionProcessor {
       PaperFlowLog.event("TEXT_PAGE_READY pageNo={}, attemptId={}, chars={}",
           page.getPageNo(), attemptId,
           page.getTextContent() == null ? 0 : page.getTextContent().length());
-      markPageReady(page, attemptId, new RecognizedPage(
+      markPageReady(page, execution, attemptId, new RecognizedPage(
           page.getTextContent(), false, null, page.getModel(),
           preservedTextGeometry(page)));
     }
@@ -163,6 +167,7 @@ public class PaperPageRecognitionProcessor {
 
   private void processImagePages(
       Long paperId,
+      RecognitionExecution execution,
       List<PaperPageEntity> pages,
       PageRecognizer recognizer,
       Runnable heartbeat
@@ -189,8 +194,7 @@ public class PaperPageRecognitionProcessor {
     try {
       for (PaperPageEntity page : imagePages) {
         String attemptId = UUID.randomUUID().toString();
-        if (pageRepository.claimPage(
-            paperId, page.getPageNo(), attemptId, LocalDateTime.now()) != 1) {
+        if (!pagePublisher.claim(paperId, page.getPageNo(), execution, attemptId)) {
           PaperFlowLog.warn("IMAGE_PAGE_CLAIM_SKIPPED pageNo={}, status={}, attempt={}",
               page.getPageNo(), page.getStatus(), page.getAttempt());
           continue;
@@ -198,7 +202,7 @@ public class PaperPageRecognitionProcessor {
         SubmittedPage submittedPage = new SubmittedPage(page, attemptId);
         submitted.add(submittedPage);
         Future<Boolean> future = completionService.submit(
-            () -> recognizePage(submittedPage, recognizer));
+            () -> recognizePage(submittedPage, execution, recognizer));
         futures.add(future);
         deadlines.put(future, deadline);
         PaperFlowLog.event("IMAGE_PAGE_SUBMITTED pageNo={}, attemptId={}",
@@ -211,19 +215,19 @@ public class PaperPageRecognitionProcessor {
       PaperFlowLog.error("IMAGE_PAGE_SUBMIT_REJECTED executor={}, submitted={}, active={}, queue={}",
           e, executor.name(), submitted.size(), executor.activeCount(), executor.queueSize());
       cancel(futures);
-      releaseClaims(paperId, submitted);
+      releaseClaims(paperId, execution, submitted);
       throw e;
     } catch (VisionRequestRejectedException e) {
       PaperFlowLog.error("IMAGE_PAGE_VISION_REJECTED submitted={}, active={}, queue={}",
           e, submitted.size(), executor.activeCount(), executor.queueSize());
       cancel(futures);
-      releaseClaims(paperId, submitted);
+      releaseClaims(paperId, execution, submitted);
       throw e;
     } catch (RuntimeException e) {
       PaperFlowLog.error("IMAGE_PAGE_ORCHESTRATION_FAILED submitted={}",
           e, submitted.size());
       cancel(futures);
-      releaseClaims(paperId, submitted);
+      releaseClaims(paperId, execution, submitted);
       throw e;
     }
   }
@@ -286,6 +290,7 @@ public class PaperPageRecognitionProcessor {
 
   private boolean recognizePage(
       SubmittedPage submittedPage,
+      RecognitionExecution execution,
       PageRecognizer recognizer
   ) {
     PaperPageEntity page = submittedPage.page();
@@ -297,7 +302,7 @@ public class PaperPageRecognitionProcessor {
           page.getSource(), page.getStatus(), page.getImageKey(), page.getAttempt());
       try {
         RecognizedPage recognized = recognizer.recognize(page, attemptId);
-        markPageReady(page, attemptId, recognized);
+        markPageReady(page, execution, attemptId, recognized);
         PaperFlowLog.event("PAGE_WORKER_END status=READY, durationMs={}, chars={}, hasFigure={}, "
                 + "model={}",
             elapsedMs(startNanos), recognized.text() == null ? 0 : recognized.text().length(),
@@ -316,8 +321,7 @@ public class PaperPageRecognitionProcessor {
       } catch (Exception e) {
         PaperFlowLog.error("PAGE_WORKER_END status=FAILED, durationMs={}, failureMessage={}",
             e, elapsedMs(startNanos), PaperRecognitionService.pageFailureMessage(e));
-        markPageFailed(page, attemptId, e);
-        cleanupAttemptAssets(page, attemptId);
+        markPageFailed(page, execution, attemptId, e);
         return false;
       }
     }
@@ -325,20 +329,22 @@ public class PaperPageRecognitionProcessor {
 
   private void markPageReady(
       PaperPageEntity page,
+      RecognitionExecution execution,
       String attemptId,
       RecognizedPage recognized
   ) {
     String geometryJson = geometryJson(recognized);
-    boolean updated = recognitionStateService.markPageReadyAndAdvanceRevision(
+    boolean updated = pagePublisher.publish(
         page.getPaperId(),
         page.getPageNo(),
+        execution.taskId(), execution.attemptId(), execution.ownerId(),
         attemptId,
         recognized.text() == null ? "" : recognized.text(),
         recognized.hasFigure(),
         truncate(recognized.notes(), 500),
         recognized.model(),
         geometryJson,
-        LocalDateTime.now());
+        recognized.assets());
     PaperFlowLog.event("PAGE_STATE_WRITE target=READY pageNo={}, attemptId={}, updated={}, "
             + "chars={}, hasFigure={}, notes={}, model={}",
         page.getPageNo(), attemptId, updated,
@@ -352,38 +358,27 @@ public class PaperPageRecognitionProcessor {
           page.getPaperId(), page.getPageNo(), attemptId);
       PaperFlowLog.warn("PAGE_STATE_WRITE_IGNORED target=READY pageNo={}, attemptId={}, updated={}",
           page.getPageNo(), attemptId, updated);
-      cleanupAttemptAssets(page, attemptId);
-    }
-  }
-
-  private void cleanupAttemptAssets(PaperPageEntity page, String attemptId) {
-    try {
-      assetService.deleteBySourceAttemptId(page.getPaperId(), attemptId);
-    } catch (Exception cleanupError) {
-      log.warn("清理失败识别代次资源失败: paperId={}, pageNo={}, attemptId={}",
-          page.getPaperId(), page.getPageNo(), attemptId, cleanupError);
-      PaperFlowLog.error("PAGE_ATTEMPT_ASSET_CLEANUP_FAILED pageNo={}, attemptId={}",
-          cleanupError, page.getPageNo(), attemptId);
     }
   }
 
   private void markPageFailed(
       PaperPageEntity page,
+      RecognitionExecution execution,
       String attemptId,
       Exception error
   ) {
-    int updated = pageRepository.markPageFailedIfClaimed(
+    boolean updated = pagePublisher.fail(
         page.getPaperId(),
         page.getPageNo(),
+        execution,
         attemptId,
-        truncate(PaperRecognitionService.pageFailureMessage(error), 500),
-        LocalDateTime.now());
+        truncate(PaperRecognitionService.pageFailureMessage(error), 500));
     PaperFlowLog.event("PAGE_STATE_WRITE target=FAILED pageNo={}, attemptId={}, updated={}, "
             + "userMessage={}, errorType={}",
         page.getPageNo(), attemptId, updated,
         truncate(PaperRecognitionService.pageFailureMessage(error), 500),
         error.getClass().getName());
-    if (updated != 1) {
+    if (!updated) {
       log.info("忽略过期的页识别失败结果: paperId={}, pageNo={}, attemptId={}",
           page.getPaperId(), page.getPageNo(), attemptId);
       PaperFlowLog.warn("PAGE_STATE_WRITE_IGNORED target=FAILED pageNo={}, attemptId={}, updated={}",
@@ -391,7 +386,7 @@ public class PaperPageRecognitionProcessor {
     }
   }
 
-  private void releaseClaims(Long paperId, List<SubmittedPage> submitted) {
+  private void releaseClaims(Long paperId, RecognitionExecution execution, List<SubmittedPage> submitted) {
     if (submitted.isEmpty()) {
       return;
     }
@@ -399,7 +394,7 @@ public class PaperPageRecognitionProcessor {
         .map(SubmittedPage::attemptId)
         .distinct()
         .toList();
-    int reset = pageRepository.resetClaimedPagesToPending(paperId, attemptIds, LocalDateTime.now());
+    int reset = pagePublisher.releaseClaims(paperId, execution, attemptIds);
     PaperFlowLog.warn("PAGE_CLAIMS_RELEASED attempts={}, updated={}", attemptIds, reset);
   }
 
@@ -453,10 +448,16 @@ public class PaperPageRecognitionProcessor {
       boolean hasFigure,
       String notes,
       String model,
-      PageRecognitionGeometrySnapshot geometry
+      PageRecognitionGeometrySnapshot geometry,
+      List<PaperAssetEntity> assets
   ) {
     public RecognizedPage(String text, boolean hasFigure, String notes, String model) {
-      this(text, hasFigure, notes, model, null);
+      this(text, hasFigure, notes, model, null, List.of());
+    }
+
+    public RecognizedPage(String text, boolean hasFigure, String notes, String model,
+                          PageRecognitionGeometrySnapshot geometry) {
+      this(text, hasFigure, notes, model, geometry, List.of());
     }
   }
 

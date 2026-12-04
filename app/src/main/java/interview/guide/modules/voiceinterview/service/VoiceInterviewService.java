@@ -188,6 +188,14 @@ public class VoiceInterviewService {
         return sessionRepository.findById(sessionId).orElse(null);
     }
 
+    public OralPracticeSessionEntity getEvaluationSession(Long sessionId) {
+        return sessionRepository.findById(sessionId).orElse(null);
+    }
+
+    public void invalidateEvaluationCache(Long sessionId) {
+        invalidateSessionCacheAfterCommit(sessionId);
+    }
+
     /**
      * Start a new interview phase
      * 开始新的面试阶段
@@ -662,6 +670,28 @@ public class VoiceInterviewService {
         return updated;
     }
 
+    @Transactional
+    public boolean claimEvaluation(Long sessionId, String attemptId) {
+        boolean updated = sessionRepository.claimEvaluation(sessionId, attemptId, LocalDateTime.now()) == 1;
+        invalidateSessionCacheIfUpdated(sessionId, updated);
+        return updated;
+    }
+
+    @Transactional
+    public boolean failEvaluationAttempt(Long sessionId, String attemptId, String error) {
+        boolean updated = sessionRepository.failEvaluationAttempt(
+            sessionId, attemptId, error, LocalDateTime.now()) == 1;
+        invalidateSessionCacheIfUpdated(sessionId, updated);
+        return updated;
+    }
+
+    @Transactional
+    public boolean resetEvaluationAttempt(Long sessionId, String attemptId) {
+        boolean updated = sessionRepository.resetEvaluationAttempt(sessionId, attemptId, LocalDateTime.now()) == 1;
+        invalidateSessionCacheIfUpdated(sessionId, updated);
+        return updated;
+    }
+
     /**
      * 将当前执行中的语音评估标记为完成。
      */
@@ -711,7 +741,10 @@ public class VoiceInterviewService {
      */
     @Transactional
     public void triggerEvaluation(Long sessionId) {
-        updateEvaluateStatus(sessionId, AsyncTaskStatus.PENDING, null);
+        if (sessionRepository.requestEvaluation(sessionId, LocalDateTime.now()) != 1) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "评估状态已变化，请刷新后重试");
+        }
+        invalidateSessionCacheAfterCommit(sessionId);
         sendEvaluateTaskAfterCommit(sessionId);
     }
 
@@ -840,12 +873,12 @@ public class VoiceInterviewService {
         for (OralPracticeSessionEntity session : pendingEvals) {
             log.warn("Requeueing stale PENDING evaluation for session {}, last updated at {}",
                 session.getId(), session.getUpdatedAt());
-            session.setEvaluateError(null);
-            session.setUpdatedAt(LocalDateTime.now());
-            sessionRepository.save(session);
-            invalidateSessionCacheAfterCommit(session.getId());
-            sendEvaluateTaskAfterCommit(session.getId());
-            cleaned++;
+            if (sessionRepository.touchStalePendingEvaluation(
+                session.getId(), pendingStaleThreshold, LocalDateTime.now()) == 1) {
+                invalidateSessionCacheAfterCommit(session.getId());
+                sendEvaluateTaskAfterCommit(session.getId());
+                cleaned++;
+            }
         }
 
         LocalDateTime evalStaleThreshold = LocalDateTime.now()
@@ -854,12 +887,12 @@ public class VoiceInterviewService {
             .findByEvaluateStatusAndUpdatedAtBefore(AsyncTaskStatus.PROCESSING, evalStaleThreshold);
 
         for (OralPracticeSessionEntity session : stuckEvals) {
-            log.info("Resetting stuck PROCESSING evaluation for session {}", session.getId());
-            session.setEvaluateStatus(AsyncTaskStatus.FAILED);
-            session.setEvaluateError("评估超时，请重新触发");
-            sessionRepository.save(session);
-            invalidateSessionCacheAfterCommit(session.getId());
-            cleaned++;
+            if (session.getEvaluateAttemptId() != null && sessionRepository.failStaleEvaluationAttempt(
+                session.getId(), session.getEvaluateAttemptId(), evalStaleThreshold,
+                LocalDateTime.now()) == 1) {
+                invalidateSessionCacheAfterCommit(session.getId());
+                cleaned++;
+            }
         }
 
         return cleaned;

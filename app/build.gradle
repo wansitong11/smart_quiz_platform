@@ -118,7 +118,7 @@ tasks.withType(JavaCompile).configureEach {
 
 tasks.named('test') {
     useJUnitPlatform {
-        excludeTags 'rag-eval'
+        excludeTags 'rag-eval', 'postgres'
     }
     jvmArgs '--enable-native-access=ALL-UNNAMED'
 }
@@ -151,6 +151,49 @@ tasks.register('ragEvaluation', Test) {
     }
     testLogging {
         events 'passed', 'skipped', 'failed'
+    }
+}
+
+// PostgreSQL 集成测试任务：只运行 postgres 标签，使用 it Profile 与独立 PostgreSQL/Redis/MinIO。
+// 运行方式：SPRING_DATASOURCE_URL=... ./gradlew :app:postgresIntegrationTest --no-daemon
+tasks.register('postgresIntegrationTest', Test) {
+    description = '运行 PostgreSQL 集成测试（需要 CI 或本地的 PostgreSQL/Redis/MinIO）'
+    group = 'verification'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.runtimeClasspath
+    useJUnitPlatform {
+        includeTags 'postgres'
+    }
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    systemProperty 'spring.profiles.active', 'test,it'
+    maxParallelForks = 1
+    outputs.upToDateWhen { false }
+    testLogging {
+        events 'passed', 'skipped', 'failed'
+    }
+    doFirst {
+        def env = System.getenv()
+        def required = [
+                'SPRING_DATASOURCE_URL', 'SPRING_DATASOURCE_USERNAME', 'SPRING_DATASOURCE_PASSWORD',
+                'REDIS_HOST', 'REDIS_PORT', 'REDIS_DATABASE',
+                'APP_STORAGE_ENDPOINT', 'APP_STORAGE_ACCESS_KEY', 'APP_STORAGE_SECRET_KEY', 'APP_STORAGE_BUCKET'
+        ]
+        def missing = required.findAll { !env[it] }
+        if (missing) {
+            throw new GradleException("PostgreSQL 集成测试缺少隔离环境变量: ${missing.join(', ')}")
+        }
+        if (env['APP_IT_ISOLATED'] != 'true') {
+            throw new GradleException('必须设置 APP_IT_ISOLATED=true 才允许运行 PostgreSQL 集成测试')
+        }
+        if (!env['SPRING_DATASOURCE_URL'].contains('/smart_quiz_it')) {
+            throw new GradleException('SPRING_DATASOURCE_URL 必须显式指向 smart_quiz_it 临时库')
+        }
+        if (env['REDIS_DATABASE'] != '2') {
+            throw new GradleException('REDIS_DATABASE 必须是 2，避免串用其它 Redis 库')
+        }
+        if (env['APP_STORAGE_BUCKET'] != 'smart-quiz-it') {
+            throw new GradleException('APP_STORAGE_BUCKET 必须是 smart-quiz-it，避免串用其它桶')
+        }
     }
 }
 

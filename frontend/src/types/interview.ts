@@ -182,3 +182,21 @@ export interface BatchSubmitAnswerResponse {
   status: string;
   evaluateStatus: string;
 }
+export interface PaperDraftAnswer {
+  questionIndex: number;
+  questionType: string | null;
+  selectedKeys: string[];
+  answer: string | null;
+}
+
+export interface PaperDraftSnapshot {
+  revision: number;
+  answers: PaperDraftAnswer[];
+}
+
+export interface PaperDraftSaved {
+  sessionId: string;
+  revision: number;
+  savedAt: string;
+  savedCount: number;
+}

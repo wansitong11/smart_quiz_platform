@@ -46,6 +46,7 @@ class EvaluateStreamProducerTest {
   void shouldFallbackToSessionOwnerWhenContextMissing() {
     PracticeSessionEntity session = new PracticeSessionEntity();
     session.setOwnerId(1L);
+    session.setEvaluateTaskId("task");
     when(sessionRepository.findBySessionId(SESSION_ID)).thenReturn(Optional.of(session));
     EvaluateStreamProducer producer = new EvaluateStreamProducer(
         redisService, sessionRepository, transactionalExecutor);
@@ -64,6 +65,9 @@ class EvaluateStreamProducerTest {
   void shouldKeepExistingContext() {
     AiCallContextHolder.set(new AiCallContext(
         9L, AiFeature.ANSWER_EVALUATE, "submit", "request-1", "operation-1", "SYNC"));
+    PracticeSessionEntity session = new PracticeSessionEntity();
+    session.setEvaluateTaskId("task");
+    when(sessionRepository.findBySessionId(SESSION_ID)).thenReturn(Optional.of(session));
     EvaluateStreamProducer producer = new EvaluateStreamProducer(
         redisService, sessionRepository, transactionalExecutor);
 
@@ -72,6 +76,6 @@ class EvaluateStreamProducerTest {
     assertThat(message)
         .doesNotContainKey(AsyncTaskStreamConstants.FIELD_OWNER_ID)
         .doesNotContainKey(AsyncTaskStreamConstants.FIELD_AI_FEATURE);
-    verify(sessionRepository, never()).findBySessionId(SESSION_ID);
+    verify(sessionRepository).findBySessionId(SESSION_ID);
   }
 }

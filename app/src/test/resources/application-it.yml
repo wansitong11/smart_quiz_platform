@@ -1,0 +1,32 @@
+# PostgreSQL 集成测试专用 Profile：只连接显式指定的临时 PostgreSQL/Redis/MinIO。
+# 所有连接项都不提供默认值，缺少环境变量时启动失败，避免误连本地或生产。
+# 使用 Flyway 真实迁移 + Hibernate validate，验证表结构与迁移一致。
+
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  flyway:
+    enabled: true
+  redis:
+    redisson:
+      config: |
+        singleServerConfig:
+          address: "redis://${REDIS_HOST}:${REDIS_PORT}"
+          database: ${REDIS_DATABASE}
+
+app:
+  storage:
+    endpoint: ${APP_STORAGE_ENDPOINT}
+    access-key: ${APP_STORAGE_ACCESS_KEY}
+    secret-key: ${APP_STORAGE_SECRET_KEY}
+    bucket: ${APP_STORAGE_BUCKET}
+    auto-create-bucket: true

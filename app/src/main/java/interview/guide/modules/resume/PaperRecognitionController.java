@@ -7,11 +7,16 @@ import interview.guide.common.ai.AiCallContextHolder.AiCallContext;
 import interview.guide.common.ai.AiCostControl;
 import interview.guide.common.ai.AiCostEstimateInput;
 import interview.guide.common.ai.AiFeature;
+import interview.guide.common.exception.BusinessException;
+import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.result.Result;
+import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.modules.resume.model.PaperRecognitionDTO;
 import interview.guide.modules.resume.model.PaperUploadResult;
 import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.model.StructurePreviewDTO;
+import interview.guide.modules.resume.service.PaperAssetOrphanReportService;
+import interview.guide.modules.resume.service.PaperAssetOrphanReportService.UnregisteredObjectPage;
 import interview.guide.modules.resume.service.PaperRecognitionService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
@@ -42,6 +47,8 @@ public class PaperRecognitionController {
 
   private final PaperRecognitionService recognitionService;
   private final AiCostControl aiCostControl;
+  private final PaperAssetOrphanReportService orphanReportService;
+  private final OwnerScope ownerScope;
 
   public record UpdatePageTextRequest(String text) {
   }
@@ -83,6 +90,22 @@ public class PaperRecognitionController {
   @GetMapping("/api/papers/{id}/recognition")
   public Result<PaperRecognitionDTO> getRecognition(@PathVariable Long id) {
     return Result.success(recognitionService.getRecognition(id));
+  }
+
+  /**
+   * 未登记对象只读审计：管理员显式 scope=all 才可查看，分页列举，只报告不删除。
+   */
+  @GetMapping("/api/papers/{id}/object-report/unregistered")
+  public Result<UnregisteredObjectPage> reportUnregisteredObjects(
+      @PathVariable Long id,
+      @RequestParam String taskId,
+      @RequestParam(required = false) String cursor,
+      @RequestParam(defaultValue = "200") int limit) {
+    if (!ownerScope.isAdmin()
+        || !OwnerScope.SCOPE_ALL.equalsIgnoreCase(ownerScope.requestParam("scope"))) {
+      throw new BusinessException(ErrorCode.NOT_FOUND, "资源不存在或无权访问");
+    }
+    return Result.success(orphanReportService.reportUnregistered(id, taskId, cursor, limit));
   }
 
   @PutMapping("/api/papers/{id}/pages/{pageNo}")

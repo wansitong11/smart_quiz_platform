@@ -2,6 +2,7 @@ package interview.guide.modules.resume.repository;
 
 
 import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import java.util.List;
@@ -61,8 +62,9 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.analysisStatus = 'PROCESSING', "
         + "r.analysisAttemptId = :attemptId, r.analysisUpdatedAt = :now "
-        + "WHERE r.id = :id AND r.analysisStatus = 'PENDING'")
+        + "WHERE r.id = :id AND r.analysisStatus = 'PENDING' AND r.analysisTaskId = :taskId")
     int tryMarkAnalyzeProcessing(@Param("id") Long id, @Param("attemptId") String attemptId,
+                                 @Param("taskId") String taskId,
                                  @Param("now") LocalDateTime now);
 
     /** 心跳：仍为 PROCESSING 才推进进展时间 */
@@ -107,6 +109,15 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     int failAnalyzeIfPending(@Param("id") Long id, @Param("error") String error,
                              @Param("now") LocalDateTime now);
 
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.analysisStatus = 'FAILED', r.analysisError = :error, "
+        + "r.analysisUpdatedAt = :now, r.recognitionStatus = CASE "
+        + "WHEN r.recognitionStatus = 'EXTRACTING' THEN 'READY' ELSE r.recognitionStatus END "
+        + "WHERE r.id = :id AND r.analysisStatus = 'PENDING' AND r.analysisTaskId = :taskId")
+    int failAnalyzeTaskIfPending(@Param("id") Long id, @Param("taskId") String taskId,
+                                 @Param("error") String error, @Param("now") LocalDateTime now);
+
     /** PROCESSING → PENDING（重试重置） */
     @Transactional
     @Modifying
@@ -121,7 +132,8 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.analysisUpdatedAt = :now WHERE r.id = :id AND r.analysisStatus = 'PENDING' AND r.analysisUpdatedAt < :threshold "
         + "AND r.resumeText IS NOT NULL AND TRIM(r.resumeText) <> '' "
-        + "AND r.recognitionStatus IN ('NONE','EXTRACTING')")
+        + "AND r.analysisTaskId IS NOT NULL "
+        + "AND r.recognitionStatus IN ('NONE','EXTRACTING','READY')")
     int touchQueuedAnalyzeForRecovery(@Param("id") Long id, @Param("threshold") LocalDateTime threshold, @Param("now") LocalDateTime now);
 
     /** PROCESSING 无进展超阈值 → PENDING */
@@ -130,8 +142,9 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Query("UPDATE PracticePaperEntity r SET r.analysisStatus = 'PENDING', r.analysisAttemptId = null, "
         + "r.analysisUpdatedAt = :now WHERE r.id = :id AND r.analysisStatus = 'PROCESSING' "
         + "AND r.analysisUpdatedAt < :threshold "
+        + "AND r.analysisTaskId IS NOT NULL "
         + "AND r.resumeText IS NOT NULL AND TRIM(r.resumeText) <> '' "
-        + "AND r.recognitionStatus IN ('NONE','EXTRACTING')")
+        + "AND r.recognitionStatus IN ('NONE','EXTRACTING','READY')")
     int resetStaleAnalyzeProcessing(@Param("id") Long id, @Param("threshold") LocalDateTime threshold, @Param("now") LocalDateTime now);
 
     /** 恢复计数 +1 */
@@ -165,8 +178,9 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
      * 未确认识别卷的 analysisStatus 也可能是 PENDING，必须在这里排除。
      */
     @Query("SELECT r FROM PracticePaperEntity r WHERE r.analysisStatus = :status "
+        + "AND r.analysisTaskId IS NOT NULL "
         + "AND r.resumeText IS NOT NULL AND TRIM(r.resumeText) <> '' "
-        + "AND r.recognitionStatus IN ('NONE','EXTRACTING') "
+        + "AND r.recognitionStatus IN ('NONE','EXTRACTING','READY') "
         + "AND r.analysisUpdatedAt < :threshold ORDER BY r.analysisUpdatedAt ASC")
     List<PracticePaperEntity> findStaleExtractableByAnalysisStatus(
                                                 @Param("status") interview.guide.common.model.AsyncTaskStatus status,
@@ -179,9 +193,66 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = 'PROCESSING', "
         + "r.recognitionAttemptId = :attemptId, r.recognitionUpdatedAt = :now "
-        + "WHERE r.id = :id AND r.recognitionStatus = 'PENDING'")
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PENDING' "
+        + "AND r.recognitionTaskId = :taskId AND r.recognitionTaskOwnerId IS NOT NULL "
+        + "AND r.recognitionTaskOwnerId = r.ownerId")
+    int claimRecognitionTask(@Param("id") Long id, @Param("taskId") String taskId,
+                             @Param("attemptId") String attemptId, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = :status, r.recognitionError = :error, "
+        + "r.recognitionAttemptId = null, r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PROCESSING' "
+        + "AND r.recognitionTaskId = :taskId AND r.recognitionAttemptId = :attemptId "
+        + "AND r.recognitionTaskOwnerId IS NOT NULL AND r.recognitionTaskOwnerId = r.ownerId")
+    int finishRecognitionTask(@Param("id") Long id, @Param("taskId") String taskId,
+                              @Param("attemptId") String attemptId,
+                              @Param("status") RecognitionStatus status, @Param("error") String error,
+                              @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = 'FAILED', "
+        + "r.recognitionError = :error, r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PENDING' "
+        + "AND r.recognitionTaskId = :taskId AND r.recognitionTaskOwnerId IS NOT NULL "
+        + "AND r.recognitionTaskOwnerId = r.ownerId")
+    int failRecognitionTaskIfPending(@Param("id") Long id, @Param("taskId") String taskId,
+                                     @Param("error") String error, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PROCESSING' "
+        + "AND r.recognitionTaskId = :taskId AND r.recognitionAttemptId = :attemptId "
+        + "AND r.recognitionTaskOwnerId IS NOT NULL AND r.recognitionTaskOwnerId = r.ownerId")
+    int heartbeatRecognitionTask(@Param("id") Long id, @Param("taskId") String taskId,
+                                 @Param("attemptId") String attemptId, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = 'PROCESSING', "
+        + "r.recognitionAttemptId = :attemptId, r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PENDING' AND r.inputTaskId IS NULL")
     int tryMarkRecognitionProcessing(@Param("id") Long id, @Param("attemptId") String attemptId,
                                      @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = 'PROCESSING', "
+        + "r.recognitionAttemptId = :attemptId, r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PENDING' AND r.inputTaskId = :taskId")
+    int tryMarkRecognitionFromInput(@Param("id") Long id, @Param("attemptId") String attemptId,
+                                    @Param("taskId") String taskId, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = 'FAILED', "
+        + "r.recognitionError = :error, r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PENDING' AND r.inputTaskId = :taskId")
+    int failRecognitionInputIfPending(@Param("id") Long id, @Param("taskId") String taskId,
+                                      @Param("error") String error, @Param("now") LocalDateTime now);
 
     @Transactional
     @Modifying
@@ -266,8 +337,10 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.inputStatus = 'PROCESSING', "
         + "r.inputAttemptId = :attemptId, r.inputUpdatedAt = :now "
-        + "WHERE r.id = :id AND r.inputStatus = 'PENDING'")
+        + "WHERE r.id = :id AND r.inputStatus = 'PENDING' AND r.inputTaskId = :taskId "
+        + "AND r.inputUploadStatus = 'UPLOADED'")
     int tryMarkInputProcessing(@Param("id") Long id, @Param("attemptId") String attemptId,
+                               @Param("taskId") String taskId,
                                @Param("now") LocalDateTime now);
 
     @Transactional
@@ -306,11 +379,29 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
 
     @Transactional
     @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.inputStatus = 'FAILED', r.inputError = :error, "
+        + "r.inputAttemptId = null, r.inputUpdatedAt = :now WHERE r.id = :id "
+        + "AND r.inputStatus = 'PENDING' AND r.inputTaskId = :taskId")
+    int failInputTaskIfPending(@Param("id") Long id, @Param("taskId") String taskId,
+                               @Param("error") String error, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.inputStatus = 'PENDING', r.inputAttemptId = null, "
         + "r.inputUpdatedAt = :now WHERE r.id = :id AND r.inputStatus = 'PROCESSING' "
         + "AND r.inputAttemptId = :attemptId")
     int resetInputToPending(@Param("id") Long id, @Param("attemptId") String attemptId,
                             @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.inputStatus = 'PENDING', r.inputAttemptId = null, "
+        + "r.inputUpdatedAt = :now WHERE r.id = :id AND r.inputStatus = 'PROCESSING' "
+        + "AND r.inputAttemptId = :attemptId AND r.inputTaskId = :taskId "
+        + "AND r.inputUpdatedAt < :threshold")
+    int resetStaleInput(@Param("id") Long id, @Param("attemptId") String attemptId,
+                        @Param("taskId") String taskId, @Param("threshold") LocalDateTime threshold,
+                        @Param("now") LocalDateTime now);
 
     @Transactional
     @Modifying
@@ -322,15 +413,17 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     @Transactional
     @Modifying
     @Query("UPDATE PracticePaperEntity r SET r.inputUpdatedAt = :now WHERE r.id = :id "
-        + "AND r.inputStatus = 'PENDING' AND r.inputUpdatedAt < :threshold")
+        + "AND r.inputStatus = 'PENDING' AND r.inputTaskId = :taskId AND r.inputUpdatedAt < :threshold")
     int touchQueuedInputForRecovery(@Param("id") Long id,
+                                    @Param("taskId") String taskId,
                                     @Param("threshold") LocalDateTime threshold,
                                     @Param("now") LocalDateTime now);
 
     @Transactional
     @Modifying
-    @Query("UPDATE PracticePaperEntity r SET r.inputRecoveryCount = r.inputRecoveryCount + 1 WHERE r.id = :id")
-    int incrementInputRecoveryCount(@Param("id") Long id);
+    @Query("UPDATE PracticePaperEntity r SET r.inputRecoveryCount = r.inputRecoveryCount + 1 "
+        + "WHERE r.id = :id AND r.inputTaskId = :taskId AND r.inputStatus = 'PENDING'")
+    int incrementInputRecoveryCount(@Param("id") Long id, @Param("taskId") String taskId);
 
     @Transactional
     @Modifying
@@ -338,9 +431,17 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
     int resetInputRecoveryCount(@Param("id") Long id);
 
     @Query("SELECT r FROM PracticePaperEntity r WHERE r.inputStatus = :status "
+        + "AND r.inputTaskId IS NOT NULL "
+        + "AND r.inputUploadStatus = 'UPLOADED' "
         + "AND r.inputUpdatedAt < :threshold ORDER BY r.inputUpdatedAt ASC")
     List<PracticePaperEntity> findStaleByInputStatus(
         @Param("status") interview.guide.common.model.AsyncTaskStatus status,
         @Param("threshold") LocalDateTime threshold,
         Pageable pageable);
+
+    @Query("SELECT r FROM PracticePaperEntity r WHERE r.inputUploadStatus = 'UPLOAD_PREPARING' "
+        + "AND r.inputTaskId IS NOT NULL AND r.inputUploadAttemptId IS NOT NULL "
+        + "AND r.inputUpdatedAt < :threshold ORDER BY r.inputUpdatedAt ASC")
+    List<PracticePaperEntity> findStaleOriginalUploads(@Param("threshold") LocalDateTime threshold,
+                                                        Pageable pageable);
 }

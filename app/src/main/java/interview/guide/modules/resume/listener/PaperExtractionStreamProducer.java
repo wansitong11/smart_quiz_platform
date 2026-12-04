@@ -27,7 +27,7 @@ public class PaperExtractionStreamProducer
     private final ResumeRepository resumeRepository;
     private final TransactionalExecutor transactionalExecutor;
 
-    record PaperTaskPayload(Long paperId) {}
+    record PaperTaskPayload(Long paperId, String taskId, boolean route) {}
 
     public PaperExtractionStreamProducer(
         RedisService redisService,
@@ -44,11 +44,19 @@ public class PaperExtractionStreamProducer
      *
      * @param paperId 试卷 ID
      */
-    public boolean sendExtractTask(Long paperId) {
+    public boolean sendExtractTask(Long paperId, String taskId) {
         PaperFlowLog.event("PAPER_EXTRACT_PRODUCER_REQUEST paperId={}", paperId);
-        boolean sent = sendTask(new PaperTaskPayload(paperId));
+        if (taskId == null || taskId.isBlank()) {
+            log.warn("切题任务缺少任务标识，拒绝投递: paperId={}", paperId);
+            return false;
+        }
+        boolean sent = sendTask(new PaperTaskPayload(paperId, taskId, false));
         PaperFlowLog.event("PAPER_EXTRACT_PRODUCER_RESULT paperId={}, sent={}", paperId, sent);
         return sent;
+    }
+
+    public boolean sendInputRoute(Long paperId, String taskId) {
+        return sendTask(new PaperTaskPayload(paperId, taskId, true));
     }
 
     @Override
@@ -65,6 +73,7 @@ public class PaperExtractionStreamProducer
     protected Map<String, String> buildMessage(PaperTaskPayload payload) {
         Map<String, String> message = new LinkedHashMap<>();
         message.put(AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString());
+        message.put(AsyncTaskStreamConstants.FIELD_TASK_ID, payload.taskId());
         message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0");
 
         AiCallContext context = AiCallContextHolder.get();
@@ -91,9 +100,12 @@ public class PaperExtractionStreamProducer
 
     @Override
     protected void onSendFailed(PaperTaskPayload payload, String error) {
+        if (payload.route()) {
+            return;
+        }
         // 条件更新：不覆盖已被其他路径改写的终态（如 COMPLETED）
-        resumeRepository.failAnalyzeIfPending(
-            payload.paperId(), truncateError(error), java.time.LocalDateTime.now());
+        resumeRepository.failAnalyzeTaskIfPending(
+            payload.paperId(), payload.taskId(), truncateError(error), java.time.LocalDateTime.now());
     }
 
     @Override

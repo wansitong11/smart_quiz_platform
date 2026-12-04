@@ -42,45 +42,47 @@ public class PaperInputRecoveryScheduler {
             AsyncTaskStatus.PENDING, now.minus(properties.getPendingThreshold()),
             PageRequest.of(0, properties.getBatchSize()));
         for (PracticePaperEntity paper : stalePending) {
-            recover(paper.getId(), true,
+            recover(paper.getId(), paper.getInputTaskId(), true,
                 now.minus(properties.getPendingThreshold()), now);
         }
         List<PracticePaperEntity> staleProcessing = resumeRepository.findStaleByInputStatus(
             AsyncTaskStatus.PROCESSING, now.minus(properties.getProcessingThreshold()),
             PageRequest.of(0, properties.getBatchSize()));
         for (PracticePaperEntity paper : staleProcessing) {
-            int reset = resumeRepository.resetInputToPending(
-                paper.getId(), paper.getInputAttemptId(), now);
+            int reset = resumeRepository.resetStaleInput(
+                paper.getId(), paper.getInputAttemptId(), paper.getInputTaskId(),
+                now.minus(properties.getProcessingThreshold()), now);
             if (reset == 1) {
-                recover(paper.getId(), false, now, now);
+                recover(paper.getId(), paper.getInputTaskId(), false, now, now);
             }
         }
     }
 
-    private void recover(Long paperId, boolean alreadyPending,
+    private void recover(Long paperId, String taskId, boolean alreadyPending,
                          LocalDateTime threshold, LocalDateTime now) {
         if (alreadyPending) {
-            int touched = resumeRepository.touchQueuedInputForRecovery(paperId, threshold, now);
+            int touched = resumeRepository.touchQueuedInputForRecovery(paperId, taskId, threshold, now);
             if (touched != 1) {
                 return;
             }
         }
         PracticePaperEntity paper = resumeRepository.findById(paperId).orElse(null);
-        if (paper == null) {
+        if (paper == null || !taskId.equals(paper.getInputTaskId())) {
             return;
         }
         int nextCount = paper.getInputRecoveryCount() + 1;
         if (nextCount >= properties.getMaxRecoveryCount()) {
-            resumeRepository.incrementInputRecoveryCount(paperId);
-            resumeRepository.failInputIfPending(
-                paperId,
+            resumeRepository.incrementInputRecoveryCount(paperId, taskId);
+            resumeRepository.failInputTaskIfPending(
+                paperId, taskId,
                 "自动恢复次数达到上限（" + nextCount + "），请手动重试",
                 LocalDateTime.now());
             log.warn("试卷输入处理自动恢复达到上限: paperId={}, recoveryCount={}",
                 paperId, nextCount);
             return;
         }
-        resumeRepository.incrementInputRecoveryCount(paperId);
-        producer.sendInputTask(paperId);
+        if (resumeRepository.incrementInputRecoveryCount(paperId, taskId) == 1) {
+            producer.sendInputTask(paperId, taskId);
+        }
     }
 }

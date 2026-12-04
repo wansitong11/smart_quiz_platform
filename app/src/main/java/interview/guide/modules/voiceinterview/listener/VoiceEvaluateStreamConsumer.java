@@ -12,6 +12,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * 语音面试评估 Stream 消费者
@@ -34,7 +35,11 @@ public class VoiceEvaluateStreamConsumer extends AbstractStreamConsumer<VoiceEva
         this.evaluationService = evaluationService;
     }
 
-    record VoiceEvaluatePayload(Long sessionId) {}
+    record VoiceEvaluatePayload(Long sessionId, String attemptId) {
+        VoiceEvaluatePayload(Long sessionId) {
+            this(sessionId, UUID.randomUUID().toString());
+        }
+    }
 
     @Override
     protected String taskDisplayName() {
@@ -88,28 +93,25 @@ public class VoiceEvaluateStreamConsumer extends AbstractStreamConsumer<VoiceEva
 
     @Override
     protected boolean tryMarkProcessing(VoiceEvaluatePayload payload) {
-        return voiceInterviewService.tryMarkEvaluateProcessing(payload.sessionId());
+        return voiceInterviewService.claimEvaluation(payload.sessionId(), payload.attemptId());
     }
 
     @Override
     protected void processBusiness(VoiceEvaluatePayload payload) {
         Long sessionId = payload.sessionId();
-        evaluationService.generateEvaluation(sessionId);
+        evaluationService.generateEvaluation(sessionId, payload.attemptId());
+        voiceInterviewService.invalidateEvaluationCache(sessionId);
         log.info("语音面试评估完成: sessionId={}", sessionId);
     }
 
     @Override
     protected void markCompleted(VoiceEvaluatePayload payload) {
-        if (!voiceInterviewService.completeEvaluateIfProcessing(payload.sessionId())) {
-            log.warn("语音面试评估完成状态未命中当前任务，ACK 丢弃: sessionId={}",
-                payload.sessionId());
-        }
     }
 
     @Override
     protected void markFailed(VoiceEvaluatePayload payload, String error) {
-        if (!voiceInterviewService.failEvaluateIfProcessing(
-            payload.sessionId(), truncateError(error))) {
+        if (!voiceInterviewService.failEvaluationAttempt(
+            payload.sessionId(), payload.attemptId(), truncateError(error))) {
             log.warn("语音面试评估失败状态未命中当前任务，ACK 丢弃: sessionId={}",
                 payload.sessionId());
         }
@@ -118,7 +120,7 @@ public class VoiceEvaluateStreamConsumer extends AbstractStreamConsumer<VoiceEva
     @Override
     protected void retryMessage(VoiceEvaluatePayload payload, int retryCount) {
         Long sessionId = payload.sessionId();
-        if (!voiceInterviewService.resetEvaluateToPending(sessionId)) {
+        if (!voiceInterviewService.resetEvaluationAttempt(sessionId, payload.attemptId())) {
             log.warn("语音评估重试重置失败，ACK 丢弃: sessionId={}, retryCount={}",
                 sessionId, retryCount);
             return;

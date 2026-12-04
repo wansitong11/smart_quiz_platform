@@ -39,6 +39,62 @@ jobs:
           SPRING_AI_OPENAI_API_KEY: test-only-key
         run: ./gradlew :app:test --no-daemon
 
+  rag-postgres:
+    name: RAG PostgreSQL integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: rag_it
+          POSTGRES_USER: it
+          POSTGRES_PASSWORD: it
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U it -d rag_it"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      - name: Assert PostgreSQL identity
+        run: |
+          pg_container=$(docker ps --filter ancestor=pgvector/pgvector:pg16 -q | head -n 1)
+          test -n "$pg_container"
+          test "$(docker exec -e PGPASSWORD=it "$pg_container" psql -U it -d rag_it -tAc 'select current_database()')" = "rag_it"
+
+      - name: Run RAG PostgreSQL integration tests
+        env:
+          SPRING_AI_OPENAI_API_KEY: test-only-key
+          RAG_PG_INTEGRATION: "true"
+          RAG_PG_URL: jdbc:postgresql://localhost:5432/rag_it
+          RAG_PG_USER: it
+          RAG_PG_PASSWORD: it
+        run: ./gradlew :app:test --no-daemon --tests "interview.guide.modules.knowledgebase.service.KnowledgeBasePersistencePgIntegrationTest"
+
+      - name: Assert RAG PostgreSQL tests actually ran
+        if: always()
+        run: |
+          total=$(grep -rho "<testcase" app/build/test-results/test 2>/dev/null | wc -l)
+          skipped=$(grep -rho "<skipped" app/build/test-results/test 2>/dev/null | wc -l)
+          executed=$((total - skipped))
+          echo "RAG PostgreSQL test cases: total=$total skipped=$skipped executed=$executed"
+          test "$executed" -gt 0
+          test "$skipped" -eq 0
+
   frontend:
     name: Frontend tests and build
     runs-on: ubuntu-latest
@@ -74,6 +130,20 @@ jobs:
           pnpm run test:interview-entry
           pnpm run test:batch-upload
           pnpm run test:voice-url
+
+      - name: Run paper analysis frontend tests
+        run: |
+          pnpm run test:paper-analysis 2>&1 | tee paper-analysis.tap
+
+      - name: Assert paper analysis tests actually ran
+        run: |
+          passed=$(grep -E "^ok [0-9]+" paper-analysis.tap | grep -vcE "# (SKIP|TODO)" || true)
+          skipped=$(grep -cE "^ok [0-9]+.*# SKIP" paper-analysis.tap || true)
+          failed=$(grep -cE "^not ok [0-9]+" paper-analysis.tap || true)
+          echo "paper-analysis test cases: passed=$passed skipped=$skipped failed=$failed"
+          test "$passed" -gt 0
+          test "$skipped" -eq 0
+          test "$failed" -eq 0
 
       - name: Build frontend
         run: pnpm run build

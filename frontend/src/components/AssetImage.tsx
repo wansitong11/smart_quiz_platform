@@ -1,6 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { ImageOff, Loader2 } from 'lucide-react';
 import { paperRecognitionApi } from '../api/paperRecognition';
+import { interviewApi } from '../api/interview';
+import { SessionAssetContext } from '../context/SessionAssetContext';
 
 /**
  * 鉴权资源图片：<img src> 不会带 Authorization，必须先取 Blob。
@@ -16,15 +18,18 @@ export default function AssetImage({
   alt: string;
   className?: string;
 }) {
+  const sessionId = useContext(SessionAssetContext);
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    if (!paperId || !assetId) return;
+    setUrl(null);
+    if ((!paperId && !sessionId) || !assetId) return;
     let cancelled = false;
     let objectUrl: string | null = null;
     setFailed(false);
-    paperRecognitionApi.fetchAsset(paperId, assetId)
+    (sessionId ? interviewApi.fetchSessionAsset(sessionId, assetId)
+      : paperRecognitionApi.fetchAsset(paperId!, assetId))
       .then(blob => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
@@ -37,9 +42,9 @@ export default function AssetImage({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [paperId, assetId]);
+  }, [paperId, assetId, sessionId]);
 
-  if (!paperId || !assetId) {
+  if ((!paperId && !sessionId) || !assetId) {
     return <span className="text-xs text-slate-400">图形选项</span>;
   }
   if (failed) {

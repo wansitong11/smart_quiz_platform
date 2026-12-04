@@ -44,6 +44,8 @@ public class PaperRecognitionStreamConsumer
   static final class PaperRecognitionPayload {
 
     private final Long paperId;
+    private String inputTaskId;
+    private String recognitionTaskId;
     private String attemptId;
 
     PaperRecognitionPayload(Long paperId) {
@@ -104,6 +106,8 @@ public class PaperRecognitionStreamConsumer
     }
     try {
       PaperRecognitionPayload payload = new PaperRecognitionPayload(Long.parseLong(paperId));
+      payload.inputTaskId = data.get(AsyncTaskStreamConstants.FIELD_TASK_ID);
+      payload.recognitionTaskId = data.get(PaperRecognitionStreamProducer.RECOGNITION_TASK_ID);
       PaperFlowLog.event("PAPER_RECOGNITION_MESSAGE_PARSED messageId={}, paperId={}, fields={}",
           messageId, payload.paperId(), data);
       return payload;
@@ -121,8 +125,15 @@ public class PaperRecognitionStreamConsumer
 
   @Override
   protected boolean shouldSkip(PaperRecognitionPayload payload) {
+    if (payload.recognitionTaskId == null || payload.recognitionTaskId.isBlank()) {
+      log.warn("识别消息缺少任务标识，需要人工核对: paperId={}", payload.paperId());
+      return true;
+    }
     return resumeRepository.findById(payload.paperId())
-        .map(paper -> paper.getRecognitionStatus() != RecognitionStatus.PENDING)
+        .map(paper -> paper.getRecognitionStatus() != RecognitionStatus.PENDING
+            || !payload.recognitionTaskId.equals(paper.getRecognitionTaskId())
+            || paper.getRecognitionTaskOwnerId() == null
+            || !paper.getRecognitionTaskOwnerId().equals(paper.getOwnerId()))
         .orElse(true);
   }
 
@@ -134,8 +145,9 @@ public class PaperRecognitionStreamConsumer
   @Override
   protected boolean tryMarkProcessing(PaperRecognitionPayload payload) {
     String attemptId = UUID.randomUUID().toString();
-    boolean claimed = resumeRepository.tryMarkRecognitionProcessing(
-        payload.paperId(), attemptId, LocalDateTime.now()) == 1;
+    boolean claimed = payload.recognitionTaskId != null
+        && resumeRepository.claimRecognitionTask(
+            payload.paperId(), payload.recognitionTaskId, attemptId, LocalDateTime.now()) == 1;
     if (claimed) {
       payload.setAttemptId(attemptId);
     }
@@ -150,7 +162,7 @@ public class PaperRecognitionStreamConsumer
     try (PaperFlowLog.Scope ignored =
              PaperFlowLog.open("PAPER_RECOGNITION", payload.paperId(), payload.attemptId(), null)) {
       PaperFlowLog.event("PAPER_RECOGNITION_CONSUMER_BEGIN attemptId={}", payload.attemptId());
-      recognitionService.processPaper(payload.paperId(), payload.attemptId());
+      recognitionService.processPaper(payload.paperId(), payload.recognitionTaskId, payload.attemptId());
       PaperFlowLog.event("PAPER_RECOGNITION_CONSUMER_END status=SUCCESS, durationMs={}",
           elapsedMs(startNanos));
     } catch (RuntimeException e) {
@@ -162,24 +174,27 @@ public class PaperRecognitionStreamConsumer
 
   @Override
   protected void markCompleted(PaperRecognitionPayload payload) {
-    int updated = resumeRepository.completeRecognitionIfProcessing(
-        payload.paperId(), payload.attemptId(), LocalDateTime.now());
+    int updated = resumeRepository.finishRecognitionTask(
+        payload.paperId(), payload.recognitionTaskId, payload.attemptId(),
+        RecognitionStatus.NEEDS_REVIEW, null, LocalDateTime.now());
     PaperFlowLog.event("PAPER_RECOGNITION_COMPLETE paperId={}, attemptId={}, updated={}",
         payload.paperId(), payload.attemptId(), updated);
   }
 
   @Override
   protected void markFailed(PaperRecognitionPayload payload, String error) {
-    int updated = resumeRepository.failRecognitionIfProcessing(
-        payload.paperId(), payload.attemptId(), truncateError(error), LocalDateTime.now());
+    int updated = resumeRepository.finishRecognitionTask(
+        payload.paperId(), payload.recognitionTaskId, payload.attemptId(),
+        RecognitionStatus.FAILED, truncateError(error), LocalDateTime.now());
     PaperFlowLog.warn("PAPER_RECOGNITION_FAILED paperId={}, attemptId={}, updated={}, error={}",
         payload.paperId(), payload.attemptId(), updated, error);
   }
 
   @Override
   protected void retryMessage(PaperRecognitionPayload payload, int retryCount) {
-    int reset = resumeRepository.resetRecognitionToPending(
-        payload.paperId(), payload.attemptId(), LocalDateTime.now());
+    int reset = resumeRepository.finishRecognitionTask(
+        payload.paperId(), payload.recognitionTaskId, payload.attemptId(),
+        RecognitionStatus.PENDING, null, LocalDateTime.now());
     if (reset != 1) {
       PaperFlowLog.warn("PAPER_RECOGNITION_RETRY_RESET_IGNORED paperId={}, attemptId={}, "
               + "retryCount={}, updated={}",
@@ -191,6 +206,10 @@ public class PaperRecognitionStreamConsumer
     try {
       Map<String, String> message = new LinkedHashMap<>();
       message.put(AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString());
+      if (payload.inputTaskId != null) {
+        message.put(AsyncTaskStreamConstants.FIELD_TASK_ID, payload.inputTaskId);
+      }
+      message.put(PaperRecognitionStreamProducer.RECOGNITION_TASK_ID, payload.recognitionTaskId);
       message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, String.valueOf(retryCount));
       message.putAll(aiContextMessageFields());
       redisService().streamAdd(
@@ -205,7 +224,8 @@ public class PaperRecognitionStreamConsumer
       PaperFlowLog.error("PAPER_RECOGNITION_RETRY_ENQUEUE_FAILED paperId={}, attemptId={}, "
               + "retryCount={}",
           e, payload.paperId(), payload.attemptId(), retryCount);
-      resumeRepository.failRecognitionIfPending(payload.paperId(), "重试入队失败", LocalDateTime.now());
+      resumeRepository.failRecognitionTaskIfPending(
+          payload.paperId(), payload.recognitionTaskId, "重试入队失败", LocalDateTime.now());
     }
   }
 

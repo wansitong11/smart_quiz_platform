@@ -191,7 +191,7 @@ class VectorizeStreamConsumerTest {
     consumer.markCompleted(payload());
     consumer.markFailed(payload(), "错误");
 
-    verify(knowledgeBaseRepository).completeVectorIfProcessing(eq(7L), eq("attempt-1"), any());
+    verify(knowledgeBaseRepository, never()).completeVectorIfProcessing(eq(7L), eq("attempt-1"), any());
     verify(knowledgeBaseRepository).failVectorIfProcessing(
         eq(7L), eq("attempt-1"), anyString(), any());
   }

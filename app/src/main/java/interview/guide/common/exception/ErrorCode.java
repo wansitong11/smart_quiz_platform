@@ -35,6 +35,7 @@ public enum ErrorCode {
     PAPER_RECOGNITION_FAILED(2015, "试卷图片识别失败"),
     PAPER_CONTENT_LOCKED(2016, "试卷有进行中的作答或批改"),
     PAPER_CONTENT_CHANGED(2017, "试卷内容已更新"),
+    PAPER_ANSWER_API_DEPRECATED(2018, "试卷作答已切换到新版保存接口，请刷新页面后重试"),
     
     // ========== 面试模块错误 3xxx ==========
     INTERVIEW_SESSION_EXPIRED(3002, "面试会话已过期"),
@@ -46,11 +47,13 @@ public enum ErrorCode {
     INTERVIEW_ANSWER_SAVE_FAILED(3008, "面试答案保存失败"),
     INTERVIEW_QUESTION_INSUFFICIENT(3009, "符合条件的面试问题不足"),
     SYSTEM_BUSY(3010, "系统繁忙，请稍后重试"),
+    INTERVIEW_ANSWER_REVISION_CONFLICT(3011, "答案已被其他设备更新"),
     
     // ========== 存储模块错误 4xxx ==========
     STORAGE_UPLOAD_FAILED(4001, "文件上传失败"),
     STORAGE_DOWNLOAD_FAILED(4002, "文件下载失败"),
     STORAGE_DELETE_FAILED(4003, "文件删除失败"),
+    STORAGE_LIST_FAILED(4004, "文件列举失败"),
     
     // ========== 导出模块错误 5xxx ==========
     EXPORT_PDF_FAILED(5001, "PDF导出失败"),

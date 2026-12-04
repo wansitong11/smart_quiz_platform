@@ -97,6 +97,16 @@ export interface ResumeDetail {
   inputStatus?: 'PENDING' | 'PROCESSING' | 'COMPLETED' | 'FAILED';
   inputError?: string | null;
   pageCount?: number | null;
+  currentAnalysisSessionId?: string | null;
+  canStartPractice?: boolean;
+  /**
+   * 切题结果可用性（试卷切完时给出）：
+   * AVAILABLE 当前任务可作答；LEGACY_UNVERIFIED 历史已完成试卷核对通过，可复用原会话；
+   * MANUAL_REVIEW_REQUIRED 需人工核对，系统不会自动重跑；未完成切题时为 null。
+   */
+  analysisAvailability?: 'AVAILABLE' | 'LEGACY_UNVERIFIED' | 'MANUAL_REVIEW_REQUIRED' | null;
+  /** 需要人工核对时的大白话原因；其余情况为 null。 */
+  manualReviewReason?: string | null;
   analyses: AnalysisItem[];
   interviews: InterviewItem[];
 }

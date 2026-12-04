@@ -7,6 +7,7 @@ import InterviewPanel from '../components/InterviewPanel';
 import InterviewDetailPanel from '../components/InterviewDetailPanel';
 import PaperRecognitionPanel from '../components/paper-recognition/PaperRecognitionPanel';
 import PaperOverviewPanel from '../components/paper-analysis/PaperOverviewPanel';
+import { buildPaperAvailabilityView } from '../components/paper-analysis/paperAnalysisAvailability';
 import {formatDateOnly} from '../utils/date';
 import {BookOpen, CheckSquare, ChevronLeft, Clock, Download, MessageSquare, ScanText} from 'lucide-react';
 
@@ -187,6 +188,7 @@ export default function ResumeDetailPage({
    * 开始作答：后端会复用未交卷的练习，已经交卷则基于同一份切题结果新开一次。
    */
   const handleStartPractice = async () => {
+    if (!resume?.canStartPractice) return;
     try {
       const session = await historyApi.startPaperAttempt(resumeId);
       onStartPractice?.(session.sessionId);
@@ -256,9 +258,10 @@ export default function ResumeDetailPage({
     );
   }
 
-  const latestAnalysis = resume.analyses?.[0];
+  const availabilityView = buildPaperAvailabilityView(resume);
   const isVisionPaper = !!resume.recognitionStatus && resume.recognitionStatus !== 'NONE';
   const overviewReady = resume.analysisStatus === 'COMPLETED'
+    && resume.analysisAvailability !== 'MANUAL_REVIEW_REQUIRED'
     && (!resume.recognitionStatus
       || resume.recognitionStatus === 'NONE'
       || resume.recognitionStatus === 'READY');
@@ -368,10 +371,17 @@ export default function ResumeDetailPage({
             >
               {activeTab === 'analysis' && (
                 <AnalysisPanel
-                  analysis={latestAnalysis}
+                  analysis={availabilityView.verifiedAnalysis}
                   analysisStatus={resume.analysisStatus}
                   analysisError={resume.analysisError}
                   recognitionStatus={resume.recognitionStatus}
+                  reviewState={availabilityView.reviewState}
+                  canStartPractice={availabilityView.canStartPractice}
+                  canReanalyze={availabilityView.canReanalyze}
+                  startActionLabel={availabilityView.startActionLabel}
+                  manualReviewNotice={availabilityView.manualReviewNotice}
+                  resumableDraftNotice={availabilityView.resumableDraftNotice}
+                  legacyCompletedNotice={availabilityView.legacyCompletedNotice}
                   onReviewRecognition={() => handleTabChange('review')}
                   onExport={handleExportAnalysisPdf}
                   exporting={exporting === 'analysis'}
@@ -387,10 +397,14 @@ export default function ResumeDetailPage({
                   <div className="bg-white dark:bg-slate-800 rounded-2xl p-12 text-center">
                     <BookOpen className="w-10 h-10 mx-auto mb-4 text-slate-400" />
                     <h3 className="text-lg font-semibold text-slate-700 dark:text-slate-200 mb-2">
-                      切题完成后可预览
+                      {resume.analysisAvailability === 'MANUAL_REVIEW_REQUIRED'
+                        ? '当前试卷暂不支持概览'
+                        : '切题完成后可预览'}
                     </h3>
                     <p className="text-slate-500 dark:text-slate-400">
-                      当前试卷尚未完成识别或切题，请先完成后再查看试卷概览
+                      {resume.analysisAvailability === 'MANUAL_REVIEW_REQUIRED'
+                        ? availabilityView.manualReviewNotice
+                        : '当前试卷尚未完成识别或切题，请先完成后再查看试卷概览'}
                     </p>
                   </div>
                 )

@@ -206,7 +206,6 @@ public class PaperAssetBindingService {
         : row.getOptionCount() != null ? row.getOptionCount() : 4;
     try {
       byte[] bytes = assetService.download(row);
-      assetService.deleteOptionTiles(paperId, row.getAssetKey());
       OptionRowSplitter.SplitResult split = optionRowSplitter.split(bytes, count, row.getLayout());
       if (split == null || split.tiles().size() < 2) {
         warnings.add("OPTION_ROW_SPLIT_FAILED: 资源 " + binding.assetKey()
@@ -221,6 +220,8 @@ public class PaperAssetBindingService {
             row.getAssetKey(), split.tiles().get(i), 0, 0, row.getSourceAttemptId());
         options.add(new QuestionOption(label, null, key));
       }
+      assetService.supersedeOptionTilesExcept(paperId, row.getAssetKey(), options.stream()
+          .map(QuestionOption::assetId).toList());
       assetService.updateCutOffsets(row, split.cutOffsets().toString());
       return options;
     } catch (Exception e) {

@@ -1,0 +1,119 @@
+name: CI PostgreSQL integration
+
+on:
+  pull_request:
+    branches: [main, master]
+    paths:
+      - 'app/**'
+      - '.github/workflows/ci-postgres.yml'
+  push:
+    branches: [main, master]
+    paths:
+      - 'app/**'
+      - '.github/workflows/ci-postgres.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-pg-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-postgres:
+    name: Backend PostgreSQL integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_DB: smart_quiz_it
+          POSTGRES_USER: it
+          POSTGRES_PASSWORD: it
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U it -d smart_quiz_it"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Java 25
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: gradle
+
+      # minio/minio 已从 Docker Hub 下架；改用固定版本的 adobe/s3mock 提供 S3 兼容接口。
+      # HTTP 端口 9090 映射到宿主 9000，预建隔离桶 smart-quiz-it。
+      - name: Start S3Mock
+        run: |
+          docker run -d --name s3mock-it -p 9000:9090 \
+            -e COM_ADOBE_TESTING_S3MOCK_STORE_INITIAL_BUCKETS=smart-quiz-it \
+            adobe/s3mock:5.2
+
+      - name: Wait for S3Mock
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:9000/favicon.ico; then
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
+
+      - name: Assert PostgreSQL and Redis identity
+        run: |
+          pg_container=$(docker ps --filter ancestor=pgvector/pgvector:pg16 -q | head -n 1)
+          test -n "$pg_container"
+          test "$(docker exec -e PGPASSWORD=it "$pg_container" psql -U it -d smart_quiz_it -tAc 'select current_database()')" = "smart_quiz_it"
+
+          redis_container=$(docker ps --filter ancestor=redis:7-alpine -q | head -n 1)
+          test -n "$redis_container"
+          docker exec "$redis_container" redis-cli -n 2 SET it:probe ok >/dev/null
+          test "$(docker exec "$redis_container" redis-cli -n 0 EXISTS it:probe)" = "0"
+
+      - name: Run PostgreSQL integration tests
+        env:
+          APP_IT_ISOLATED: "true"
+          SPRING_PROFILES_ACTIVE: test,it
+          SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/smart_quiz_it
+          SPRING_DATASOURCE_USERNAME: it
+          SPRING_DATASOURCE_PASSWORD: it
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
+          REDIS_DATABASE: 2
+          APP_STORAGE_ENDPOINT: http://localhost:9000
+          APP_STORAGE_ACCESS_KEY: itaccess
+          APP_STORAGE_SECRET_KEY: itsecret
+          APP_STORAGE_BUCKET: smart-quiz-it
+          SPRING_AI_OPENAI_API_KEY: test-only-key
+        run: ./gradlew :app:postgresIntegrationTest --no-daemon
+
+      - name: Assert integration tests actually ran
+        if: always()
+        run: |
+          total=$(grep -rho "<testcase" app/build/test-results/postgresIntegrationTest 2>/dev/null | wc -l)
+          skipped=$(grep -rho "<skipped" app/build/test-results/postgresIntegrationTest 2>/dev/null | wc -l)
+          executed=$((total - skipped))
+          echo "postgres test cases: total=$total skipped=$skipped executed=$executed"
+          test "$executed" -gt 0
+          test "$skipped" -eq 0

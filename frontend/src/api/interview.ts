@@ -1,4 +1,4 @@
-import { request } from './request';
+import { request, type Result } from './request';
 import { applyScope, type DataScopeParam } from './scope';
 import type {
   BatchSubmitAnswerItem,
@@ -6,6 +6,9 @@ import type {
   CreateInterviewRequest,
   CurrentQuestionResponse,
   InterviewSession,
+  PaperDraftAnswer,
+  PaperDraftSnapshot,
+  PaperDraftSaved,
   SubmitAnswerRequest,
   SubmitAnswerResponse
 } from '../types/interview';
@@ -28,6 +31,20 @@ export interface TextSessionMeta {
 }
 
 export const interviewApi = {
+  async fetchSessionAsset(sessionId: string, assetKey: string): Promise<Blob> {
+    return request.download(`/api/interview/sessions/${encodeURIComponent(sessionId)}/assets/${encodeURIComponent(assetKey)}`);
+  },
+
+  async getPaperDraft(sessionId: string): Promise<PaperDraftSnapshot> {
+    return request.get<PaperDraftSnapshot>(`/api/interview/sessions/${sessionId}/answers/draft`);
+  },
+
+  async savePaperDraft(sessionId: string, expectedRevision: number,
+                       answers: PaperDraftAnswer[]): Promise<Result<PaperDraftSaved | PaperDraftSnapshot>> {
+    return request.put<Result<PaperDraftSaved | PaperDraftSnapshot>>(
+      `/api/interview/sessions/${sessionId}/answers/draft`,
+      { expectedRevision, answers }, { skipResultTransform: true });
+  },
   /**
    * 列出文字面试会话
    *
@@ -131,13 +148,15 @@ export const interviewApi = {
    */
   async submitWholePaper(
     sessionId: string,
-    answers: BatchSubmitAnswerItem[]
-  ): Promise<BatchSubmitAnswerResponse> {
-    return request.post<BatchSubmitAnswerResponse>(
+    answers: BatchSubmitAnswerItem[],
+    expectedRevision: number,
+  ): Promise<Result<BatchSubmitAnswerResponse | PaperDraftSnapshot>> {
+    return request.post<Result<BatchSubmitAnswerResponse | PaperDraftSnapshot>>(
       `/api/interview/sessions/${sessionId}/answers/batch`,
-      { answers },
+      { answers, expectedRevision },
       {
         timeout: 180000, // 3分钟超时
+        skipResultTransform: true,
       }
     );
   },

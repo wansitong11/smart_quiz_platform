@@ -13,6 +13,8 @@ import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.InterviewSessionService;
+import interview.guide.modules.practice.service.PaperDraftService;
+import interview.guide.modules.practice.service.SessionAssetReadService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -45,13 +47,18 @@ class InterviewControllerAiCostTest {
   private InterviewPersistenceService persistenceService;
   @Mock
   private AiCostControl aiCostControl;
+  @Mock
+  private PaperDraftService paperDraftService;
+  @Mock
+  private SessionAssetReadService sessionAssetReadService;
 
   private InterviewController controller;
 
   @BeforeEach
   void setUp() {
     controller = new InterviewController(
-        sessionService, historyService, persistenceService, aiCostControl);
+        sessionService, historyService, persistenceService, aiCostControl, paperDraftService,
+        sessionAssetReadService);
     AiCallContextHolder.set(new AiCallContext(
         7L, AiFeature.ANSWER_EVALUATE, "submit", "request-1", "operation-1", "SYNC"));
   }
@@ -99,7 +106,7 @@ class InterviewControllerAiCostTest {
   @Test
   @DisplayName("整卷交卷按作答题数预占，成功后交给异步批改结算")
   void shouldReserveWholePaperByAnswerCount() {
-    when(sessionService.submitWholePaper(eq("session-1"), any())).thenReturn(
+    when(sessionService.submitWholePaper(eq("session-1"), any(), org.mockito.ArgumentMatchers.isNull())).thenReturn(
         new BatchSubmitAnswerResponse("session-1", 2, 3, 0, "COMPLETED", "PENDING"));
     BatchSubmitAnswerRequest request = new BatchSubmitAnswerRequest(List.of(
         new BatchSubmitAnswerRequest.AnswerItem(0, null, null, "A"),

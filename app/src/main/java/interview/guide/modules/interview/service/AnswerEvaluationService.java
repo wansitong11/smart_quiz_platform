@@ -1,6 +1,8 @@
 package interview.guide.modules.interview.service;
 
 import interview.guide.modules.practice.service.InterviewPersistenceService;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.EvaluationAccess;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.AuthorizedAssets;
 
 import interview.guide.common.ai.VisionRequestRejectedException;
 import interview.guide.common.evaluation.EvaluationReport;
@@ -59,6 +61,11 @@ public class AnswerEvaluationService {
    */
   public InterviewReportDTO evaluateInterview(ChatClient chatClient, String sessionId, String resumeText,
                                                List<InterviewQuestionDTO> questions) {
+    return evaluateInterview(chatClient, sessionId, resumeText, questions, null);
+  }
+
+  public InterviewReportDTO evaluateInterview(ChatClient chatClient, String sessionId, String resumeText,
+                                               List<InterviewQuestionDTO> questions, EvaluationAccess access) {
     log.info("开始评估面试: {}, 共{}题", sessionId, questions.size());
     try {
       Map<Integer, ObjectiveAnswerGrader.Grade> objectiveGrades = new LinkedHashMap<>();
@@ -85,7 +92,7 @@ public class AnswerEvaluationService {
 
       EvaluationInputs inputs = loadEvaluationInputs(sessionId, textQuestions, visualQuestions);
       Map<Integer, VisualGradeDTO> visualGrades = gradeVisualQuestions(
-          inputs.paperId(), inputs.paperTree(), visualQuestions);
+          inputs.paperId(), inputs.paperTree(), visualQuestions, access);
       EvaluationReport llmReport = evaluateTextQuestions(
           chatClient, sessionId, resumeText, questions, textQuestions, inputs.paperTree());
 
@@ -123,7 +130,8 @@ public class AnswerEvaluationService {
   }
 
   private Map<Integer, VisualGradeDTO> gradeVisualQuestions(
-      Long paperId, PaperTree paperTree, List<InterviewQuestionDTO> visualQuestions) {
+      Long paperId, PaperTree paperTree, List<InterviewQuestionDTO> visualQuestions,
+      EvaluationAccess access) {
     if (visualQuestions.isEmpty()) {
       return Map.of();
     }
@@ -131,15 +139,19 @@ public class AnswerEvaluationService {
         ? Map.of()
         : EvaluationContextBuilder.collectQuestionAssetIds(paperTree);
     Map<Integer, VisualGradeDTO> grades = new LinkedHashMap<>();
+    AuthorizedAssets authorized = access == null ? null
+        : visualQuestionEvaluationService.authorize(access).orElse(null);
     for (InterviewQuestionDTO question : visualQuestions) {
-      if (paperId == null) {
+      if (paperId == null || (access != null && authorized == null)) {
         grades.put(question.questionIndex(), VisualGradeDTO.manualReview(
             question.questionIndex(), "缺少试卷原图，无法自动判断，请人工复核。"));
         continue;
       }
       try {
-        grades.put(question.questionIndex(), visualQuestionEvaluationService.grade(
-            paperId, question, assetIdsByQuestion.getOrDefault(question.questionIndex(), List.of())));
+        List<String> assetIds = assetIdsByQuestion.getOrDefault(question.questionIndex(), List.of());
+        grades.put(question.questionIndex(), access == null
+            ? visualQuestionEvaluationService.grade(paperId, question, assetIds)
+            : visualQuestionEvaluationService.grade(paperId, question, assetIds, authorized));
       } catch (VisionRequestRejectedException e) {
         throw e;
       } catch (Exception e) {

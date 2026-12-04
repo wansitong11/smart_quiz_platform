@@ -10,6 +10,7 @@ import org.springframework.stereotype.Component;
 
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.LinkedHashMap;
 
 /**
  * 试卷图片识别任务生产者：把「逐页识别」投递到 Redis Stream。
@@ -21,7 +22,9 @@ public class PaperRecognitionStreamProducer
 
   private final ResumeRepository resumeRepository;
 
-  record RecognitionTaskPayload(Long paperId) {
+  static final String RECOGNITION_TASK_ID = "recognitionTaskId";
+
+  record RecognitionTaskPayload(Long paperId, String inputTaskId, String recognitionTaskId, boolean route) {
   }
 
   public PaperRecognitionStreamProducer(RedisService redisService, ResumeRepository resumeRepository) {
@@ -30,10 +33,32 @@ public class PaperRecognitionStreamProducer
   }
 
   public boolean sendRecognitionTask(Long paperId) {
+    return sendRecognitionTask(paperId, null);
+  }
+
+  public boolean sendRecognitionTask(Long paperId, String expectedTaskId) {
     PaperFlowLog.event("PAPER_RECOGNITION_PRODUCER_REQUEST paperId={}", paperId);
-    boolean sent = sendTask(new RecognitionTaskPayload(paperId));
+    var paper = resumeRepository.findById(paperId).orElse(null);
+    if (paper == null || paper.getRecognitionTaskId() == null
+        || (expectedTaskId != null && !expectedTaskId.equals(paper.getRecognitionTaskId()))
+        || paper.getRecognitionTaskOwnerId() == null
+        || !paper.getRecognitionTaskOwnerId().equals(paper.getOwnerId())) {
+      return false;
+    }
+    boolean sent = sendTask(new RecognitionTaskPayload(paperId, paper.getInputTaskId(),
+        paper.getRecognitionTaskId(), false));
     PaperFlowLog.event("PAPER_RECOGNITION_PRODUCER_RESULT paperId={}, sent={}", paperId, sent);
     return sent;
+  }
+
+  public boolean sendInputRoute(Long paperId, String inputTaskId) {
+    var paper = resumeRepository.findById(paperId).orElse(null);
+    if (paper == null || !inputTaskId.equals(paper.getInputTaskId())
+        || paper.getRecognitionTaskId() == null || paper.getRecognitionTaskOwnerId() == null
+        || !paper.getRecognitionTaskOwnerId().equals(paper.getOwnerId())) {
+      return false;
+    }
+    return sendTask(new RecognitionTaskPayload(paperId, inputTaskId, paper.getRecognitionTaskId(), true));
   }
 
   @Override
@@ -48,10 +73,14 @@ public class PaperRecognitionStreamProducer
 
   @Override
   protected Map<String, String> buildMessage(RecognitionTaskPayload payload) {
-    return Map.of(
-        AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString(),
-        AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0"
-    );
+    Map<String, String> message = new LinkedHashMap<>();
+    message.put(AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString());
+    message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0");
+    message.put(RECOGNITION_TASK_ID, payload.recognitionTaskId());
+    if (payload.inputTaskId() != null) {
+      message.put(AsyncTaskStreamConstants.FIELD_TASK_ID, payload.inputTaskId());
+    }
+    return message;
   }
 
   @Override
@@ -61,7 +90,11 @@ public class PaperRecognitionStreamProducer
 
   @Override
   protected void onSendFailed(RecognitionTaskPayload payload, String error) {
-    resumeRepository.failRecognitionIfPending(payload.paperId(), truncateError(error), LocalDateTime.now());
+    if (payload.route()) {
+      return;
+    }
+    resumeRepository.failRecognitionTaskIfPending(
+        payload.paperId(), payload.recognitionTaskId(), truncateError(error), LocalDateTime.now());
   }
 
   @Override

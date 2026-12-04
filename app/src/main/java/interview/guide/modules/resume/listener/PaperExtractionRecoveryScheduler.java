@@ -74,7 +74,7 @@ public class PaperExtractionRecoveryScheduler {
       return;
     }
     if (paper.getAnalysisRecoveryCount() >= properties.getMaxRecoveryCount()) {
-      resumeRepository.failAnalyzeIfPending(paperId,
+      resumeRepository.failAnalyzeTaskIfPending(paperId, paper.getAnalysisTaskId(),
           "自动恢复次数达到上限（" + paper.getAnalysisRecoveryCount() + "），请手动重试", LocalDateTime.now());
       log.warn("试卷切题任务自动恢复达到上限转 FAILED: paperId={}, recoveryCount={}",
           paperId, paper.getAnalysisRecoveryCount());
@@ -90,7 +90,7 @@ public class PaperExtractionRecoveryScheduler {
     AiCallContextHolder.set(new AiCallContext(
         paper.getOwnerId(), AiFeature.PAPER_EXTRACTION, "recover", null, null, "RECOVERY"));
     try {
-      return producer.sendExtractTask(paper.getId());
+      return producer.sendExtractTask(paper.getId(), paper.getAnalysisTaskId());
     } finally {
       if (previous == null) {
         AiCallContextHolder.clear();

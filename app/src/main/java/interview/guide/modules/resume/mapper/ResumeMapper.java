@@ -74,6 +74,10 @@ public interface ResumeMapper {
     @Mapping(target = "filename", source = "originalFilename")
     @Mapping(target = "analyses", ignore = true)
     @Mapping(target = "interviews", ignore = true)
+    @Mapping(target = "currentAnalysisSessionId", ignore = true)
+    @Mapping(target = "canStartPractice", ignore = true)
+    @Mapping(target = "analysisAvailability", ignore = true)
+    @Mapping(target = "manualReviewReason", ignore = true)
     ResumeDetailDTO toDetailDTOBasic(PracticePaperEntity entity);
 
     // ========== AnalysisHistoryDTO 映射 ==========

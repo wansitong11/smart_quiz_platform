@@ -36,6 +36,24 @@ public class PaperAssetEntity {
   @Column(name = "page_no")
   private Integer pageNo;
 
+  @Column(name = "page_id")
+  private Long pageId;
+
+  @Column(name = "slot_key", length = 64)
+  private String slotKey;
+
+  @Column(name = "slot_snapshot_json", columnDefinition = "TEXT")
+  private String slotSnapshotJson;
+
+  @Column(name = "slot_unmatched", nullable = false)
+  private boolean slotUnmatched;
+
+  @Column(nullable = false, length = 16)
+  private String status = "ACTIVE";
+
+  @Column(name = "orphan_reason", length = 32)
+  private String orphanReason;
+
   @Column(name = "asset_key", nullable = false, length = 64)
   private String assetKey;
 
@@ -53,6 +71,12 @@ public class PaperAssetEntity {
 
   @Column(name = "storage_key", length = 500)
   private String storageKey;
+
+  @Column(name = "content_sha256", length = 64)
+  private String contentSha256;
+
+  @Column(name = "content_length")
+  private Long contentLength;
 
   /** 归一化坐标 [x,y,w,h]，JSON 数组。 */
   @Column(name = "rect_json", length = 200)

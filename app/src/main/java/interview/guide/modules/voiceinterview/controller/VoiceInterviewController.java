@@ -176,7 +176,7 @@ public class VoiceInterviewController {
     public Result<VoiceEvaluationStatusDTO> getEvaluation(@PathVariable Long sessionId) {
         log.info("Getting evaluation status for session: {}", sessionId);
 
-        OralPracticeSessionEntity session = voiceInterviewService.getSession(sessionId);
+        OralPracticeSessionEntity session = voiceInterviewService.getEvaluationSession(sessionId);
         if (session == null) {
             throw new BusinessException(ErrorCode.VOICE_SESSION_NOT_FOUND, "会话不存在: " + sessionId);
         }
@@ -187,9 +187,11 @@ public class VoiceInterviewController {
                 .evaluateError(session.getEvaluateError())
                 .evaluateStatusUpdatedAt(session.getUpdatedAt());
 
-        if (status == AsyncTaskStatus.COMPLETED) {
-            VoiceEvaluationDetailDTO evaluation = evaluationService.getEvaluation(sessionId);
-            builder.evaluation(evaluation);
+        var available = evaluationService.findAvailableEvaluation(sessionId);
+        available.ifPresent(builder::evaluation);
+        if (status == AsyncTaskStatus.COMPLETED && available.isEmpty()) {
+            builder.evaluateStatus(AsyncTaskStatus.FAILED.name());
+            builder.evaluateError("评估结果不完整，请重新生成");
         }
 
         return Result.success(builder.build());
@@ -208,19 +210,21 @@ public class VoiceInterviewController {
     public Result<VoiceEvaluationStatusDTO> generateEvaluation(@PathVariable Long sessionId) {
         log.info("Triggering async evaluation for session: {}", sessionId);
 
-        OralPracticeSessionEntity session = voiceInterviewService.getSession(sessionId);
+        OralPracticeSessionEntity session = voiceInterviewService.getEvaluationSession(sessionId);
         if (session == null) {
             throw new BusinessException(ErrorCode.VOICE_SESSION_NOT_FOUND, "会话不存在: " + sessionId);
         }
 
         // If already completed, return cached result
         if (session.getEvaluateStatus() == AsyncTaskStatus.COMPLETED) {
-            VoiceEvaluationDetailDTO evaluation = evaluationService.getEvaluation(sessionId);
-            return Result.success(VoiceEvaluationStatusDTO.builder()
+            var available = evaluationService.findAvailableEvaluation(sessionId);
+            if (available.isPresent()) {
+                return Result.success(VoiceEvaluationStatusDTO.builder()
                     .evaluateStatus(AsyncTaskStatus.COMPLETED.name())
                     .evaluateStatusUpdatedAt(session.getUpdatedAt())
-                    .evaluation(evaluation)
+                    .evaluation(available.get())
                     .build());
+            }
         }
 
         // A POST is an explicit retry. Requeue PENDING tasks instead of returning

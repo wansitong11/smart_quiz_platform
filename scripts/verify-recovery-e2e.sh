@@ -127,7 +127,8 @@ assert_isolated() {
 # ---------------------------------------------------------------- 应用生命周期
 
 start_app() {
-  local label="$1" logfile="$WORK_DIR/app-${label}.log"
+  local label="$1"
+  local logfile="$WORK_DIR/app-${label}.log"
   : >"$logfile"
   AI_BAILIAN_API_KEY="e2e-only-key" \
   APP_AI_CONFIG_ENCRYPTION_KEY="e2e-only-provider-api-key-encryption-key" \

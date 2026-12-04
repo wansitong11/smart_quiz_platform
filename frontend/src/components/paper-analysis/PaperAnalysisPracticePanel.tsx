@@ -146,6 +146,7 @@ export function PaperAnalysisPracticePanel({
             <QuestionAnswerInput
               question={question}
               value={answers[question.questionIndex] ?? EMPTY_ANSWER}
+              disabled={submitting}
               paperId={paperId}
               onChange={value => onAnswerChange(question.questionIndex, value)}
             />

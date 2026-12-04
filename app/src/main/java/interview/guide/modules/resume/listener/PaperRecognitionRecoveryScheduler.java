@@ -6,6 +6,8 @@ import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.resume.log.PaperFlowLog;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import interview.guide.modules.resume.service.PaperPageRecognitionProcessor;
+import interview.guide.modules.resume.service.PaperRecognitionPagePublishService;
+import interview.guide.modules.resume.service.RecognitionExecution;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -25,15 +27,18 @@ public class PaperRecognitionRecoveryScheduler {
   private final PaperRecognitionStreamProducer producer;
   private final PaperRecognitionRecoveryProperties properties;
   private final PaperPageRecognitionProcessor pageRecognitionProcessor;
+  private final PaperRecognitionPagePublishService pagePublisher;
 
   public PaperRecognitionRecoveryScheduler(ResumeRepository resumeRepository,
                                            PaperRecognitionStreamProducer producer,
                                            PaperRecognitionRecoveryProperties properties,
-                                           PaperPageRecognitionProcessor pageRecognitionProcessor) {
+                                           PaperPageRecognitionProcessor pageRecognitionProcessor,
+                                           PaperRecognitionPagePublishService pagePublisher) {
     this.resumeRepository = resumeRepository;
     this.producer = producer;
     this.properties = properties;
     this.pageRecognitionProcessor = pageRecognitionProcessor;
+    this.pagePublisher = pagePublisher;
   }
 
   @Scheduled(fixedDelayString = "${app.async.recovery.paper-recognition.interval-ms:60000}",
@@ -49,7 +54,11 @@ public class PaperRecognitionRecoveryScheduler {
     PaperFlowLog.event("PAPER_RECOVERY_SCAN pending={}, pendingThreshold={}, batchSize={}",
         stalePending.size(), properties.getPendingThreshold(), properties.getBatchSize());
     for (PracticePaperEntity paper : stalePending) {
-      recover(paper.getId(), true);
+      if (!hasTaskIdentity(paper)) {
+        log.warn("历史识别任务缺少有效归属，需要人工核对: paperId={}", paper.getId());
+        continue;
+      }
+      recover(paper, true);
     }
     List<PracticePaperEntity> staleProcessing = resumeRepository.findStaleByRecognitionStatus(
         RecognitionStatus.PROCESSING, now.minus(properties.getProcessingThreshold()),
@@ -58,45 +67,36 @@ public class PaperRecognitionRecoveryScheduler {
             + "batchSize={}",
         staleProcessing.size(), properties.getProcessingThreshold(), properties.getBatchSize());
     for (PracticePaperEntity paper : staleProcessing) {
-      int reset = resumeRepository.resetStaleRecognitionProcessing(
-          paper.getId(), now.minus(properties.getProcessingThreshold()), now);
-      if (reset == 1) {
-        pageRecognitionProcessor.resetStalePages(paper.getId());
-        recover(paper.getId(), false);
+      if (!hasTaskIdentity(paper)) {
+        log.warn("历史识别任务缺少有效归属，需要人工核对: paperId={}", paper.getId());
+        continue;
+      }
+      RecognitionExecution execution = new RecognitionExecution(paper.getRecognitionTaskId(),
+          paper.getRecognitionAttemptId(), paper.getRecognitionTaskOwnerId());
+      if (pagePublisher.recoverStale(paper.getId(), execution,
+          now.minus(properties.getProcessingThreshold()))) {
+        recover(paper, false);
       }
     }
   }
 
-  private void recover(Long paperId, boolean alreadyPending) {
+  private boolean hasTaskIdentity(PracticePaperEntity paper) {
+    return paper.getRecognitionTaskId() != null && !paper.getRecognitionTaskId().isBlank()
+        && paper.getRecognitionTaskOwnerId() != null
+        && paper.getRecognitionTaskOwnerId().equals(paper.getOwnerId());
+  }
+
+  private void recover(PracticePaperEntity paper, boolean alreadyPending) {
+    Long paperId = paper.getId();
     PaperFlowLog.event("PAPER_RECOVERY_BEGIN paperId={}, alreadyPending={}",
         paperId, alreadyPending);
     LocalDateTime now = LocalDateTime.now();
-    if (alreadyPending) {
-      int touched = resumeRepository.touchQueuedRecognitionForRecovery(
-          paperId, now.minus(properties.getPendingThreshold()), now);
-      if (touched != 1) {
-        PaperFlowLog.warn("PAPER_RECOVERY_SKIPPED paperId={}, reason=STATE_CHANGED, touched={}",
-            paperId, touched);
-        return;
-      }
-    }
-    resumeRepository.incrementRecognitionRecoveryCount(paperId);
-    PracticePaperEntity paper = resumeRepository.findById(paperId).orElse(null);
-    if (paper == null) {
-      PaperFlowLog.warn("PAPER_RECOVERY_SKIPPED paperId={}, reason=PAPER_DELETED", paperId);
+    if (!pagePublisher.prepareRecovery(paperId, paper.getRecognitionTaskId(),
+        paper.getRecognitionTaskOwnerId(), now.minus(properties.getPendingThreshold()),
+        alreadyPending, properties.getMaxRecoveryCount())) {
       return;
     }
-    if (paper.getRecognitionRecoveryCount() >= properties.getMaxRecoveryCount()) {
-      resumeRepository.failRecognitionIfPending(paperId,
-          "自动恢复次数达到上限（" + paper.getRecognitionRecoveryCount() + "），请手动重试",
-          LocalDateTime.now());
-      log.warn("试卷识别自动恢复达到上限: paperId={}, recoveryCount={}",
-          paperId, paper.getRecognitionRecoveryCount());
-      PaperFlowLog.warn("PAPER_RECOVERY_LIMIT paperId={}, recoveryCount={}, max={}",
-          paperId, paper.getRecognitionRecoveryCount(), properties.getMaxRecoveryCount());
-      return;
-    }
-    boolean sent = producer.sendRecognitionTask(paperId);
+    boolean sent = producer.sendRecognitionTask(paperId, paper.getRecognitionTaskId());
     log.info("试卷识别卡住任务已补投: paperId={}, sent={}, recoveryCount={}",
         paperId, sent, paper.getRecognitionRecoveryCount());
     PaperFlowLog.event("PAPER_RECOVERY_END paperId={}, sent={}, recoveryCount={}",

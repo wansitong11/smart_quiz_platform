@@ -10,6 +10,8 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.modules.practice.service.EvaluationSubmissionService;
+import interview.guide.modules.practice.service.PaperDraftService;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.infrastructure.redis.InterviewSessionCache.CachedSession;
 import interview.guide.infrastructure.redis.RedisService;
@@ -84,8 +86,11 @@ class InterviewSessionWholePaperTest {
         redisService,
         aiCostControl,
         new TransactionalExecutor(),
-        evaluationSubmissionService
+        evaluationSubmissionService,
+        org.mockito.Mockito.mock(PaperDraftService.class)
     );
+    org.mockito.Mockito.lenient().when(evaluationSubmissionService.lockForSubmission(anyString()))
+        .thenReturn(new PracticeSessionEntity());
     when(redisService.executeWithLock(anyString(), anyLong(), any(TimeUnit.class), any()))
         .thenAnswer(invocation -> {
           RedisService.LockedOperation<?> operation = invocation.getArgument(3);

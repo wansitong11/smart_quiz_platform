@@ -21,6 +21,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.Map;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.List;
 
 /**
@@ -266,7 +267,6 @@ public class ResumeUploadService {
     }
 
     private void reanalyzeLocked(Long resumeId, Long ownerId) {
-        paperContentGuard.prepareForContentChange(resumeId);
         // 归属校验：别人的试卷既不能重切、也不能触发重新投递
         PracticePaperEntity paper = resumeRepository
             .findByIdScoped(resumeId, ownerId)
@@ -287,8 +287,15 @@ public class ResumeUploadService {
         String taskId = java.util.UUID.randomUUID().toString();
         transactionalExecutor.run(() -> {
             PracticePaperEntity resume = resumeRepository
-                .findByIdScoped(resumeId, ownerId)
+                .findByIdForUpdate(resumeId)
                 .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "试卷不存在或无权访问"));
+            if (!Objects.equals(resume.getOwnerId(), ownerId)) {
+                throw new BusinessException(ErrorCode.NOT_FOUND);
+            }
+            if (resume.getInputStatus() != null && resume.getInputStatus() != AsyncTaskStatus.COMPLETED) {
+                throw new BusinessException(ErrorCode.BAD_REQUEST, "文件正在解析，请稍后");
+            }
+            paperContentGuard.prepareForContentChange(resumeId);
             resume.setAnalysisStatus(AsyncTaskStatus.PENDING);
             resume.setAnalysisError(null);
             resume.setAnalysisAttemptId(null);

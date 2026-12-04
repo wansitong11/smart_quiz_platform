@@ -1,6 +1,9 @@
 package interview.guide.modules.resume.service;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -24,8 +27,25 @@ class PaperInputPublishServiceTest {
   private final ResumeRepository papers = mock(ResumeRepository.class);
   private final PaperPageRepository pages = mock(PaperPageRepository.class);
   private final PaperAssetRepository assets = mock(PaperAssetRepository.class);
+  private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
   private final PaperInputPublishService service = new PaperInputPublishService(
-      papers, pages, assets, mock(PageTextMerger.class), mock(JdbcTemplate.class));
+      papers, pages, assets, mock(PageTextMerger.class), jdbc);
+
+  @Test
+  @DisplayName("发布识别路由时持久登记独立任务和归属")
+  void registersRecognitionTaskOnPublish() {
+    PracticePaperEntity paper = processing();
+    paper.setOwnerId(42L);
+    when(papers.findByIdForUpdate(1L)).thenReturn(Optional.of(paper));
+    when(jdbc.queryForList(any(String.class), eq(String.class), eq(1L), eq("task"), eq("attempt")))
+        .thenReturn(List.of("key"));
+
+    service.publish(1L, "task", "attempt", "PDF", true, prepared());
+
+    assertThat(paper.getRecognitionTaskId()).isNotBlank().isNotEqualTo("task");
+    assertThat(paper.getRecognitionTaskOwnerId()).isEqualTo(42L);
+    verify(papers).save(paper);
+  }
 
   @Test
   @DisplayName("旧执行不能发布页面")

@@ -2,6 +2,7 @@ package interview.guide.modules.resume.repository;
 
 
 import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.practice.model.RecognitionStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import java.util.List;
@@ -187,6 +188,47 @@ public interface ResumeRepository extends JpaRepository<PracticePaperEntity, Lon
                                                 Pageable pageable);
 
     // ========== 图片 / 扫描件识别：与切题同构的条件状态更新 ==========
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = 'PROCESSING', "
+        + "r.recognitionAttemptId = :attemptId, r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PENDING' "
+        + "AND r.recognitionTaskId = :taskId AND r.recognitionTaskOwnerId IS NOT NULL "
+        + "AND r.recognitionTaskOwnerId = r.ownerId")
+    int claimRecognitionTask(@Param("id") Long id, @Param("taskId") String taskId,
+                             @Param("attemptId") String attemptId, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = :status, r.recognitionError = :error, "
+        + "r.recognitionAttemptId = null, r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PROCESSING' "
+        + "AND r.recognitionTaskId = :taskId AND r.recognitionAttemptId = :attemptId "
+        + "AND r.recognitionTaskOwnerId IS NOT NULL AND r.recognitionTaskOwnerId = r.ownerId")
+    int finishRecognitionTask(@Param("id") Long id, @Param("taskId") String taskId,
+                              @Param("attemptId") String attemptId,
+                              @Param("status") RecognitionStatus status, @Param("error") String error,
+                              @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionStatus = 'FAILED', "
+        + "r.recognitionError = :error, r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PENDING' "
+        + "AND r.recognitionTaskId = :taskId AND r.recognitionTaskOwnerId IS NOT NULL "
+        + "AND r.recognitionTaskOwnerId = r.ownerId")
+    int failRecognitionTaskIfPending(@Param("id") Long id, @Param("taskId") String taskId,
+                                     @Param("error") String error, @Param("now") LocalDateTime now);
+
+    @Transactional
+    @Modifying
+    @Query("UPDATE PracticePaperEntity r SET r.recognitionUpdatedAt = :now "
+        + "WHERE r.id = :id AND r.recognitionStatus = 'PROCESSING' "
+        + "AND r.recognitionTaskId = :taskId AND r.recognitionAttemptId = :attemptId "
+        + "AND r.recognitionTaskOwnerId IS NOT NULL AND r.recognitionTaskOwnerId = r.ownerId")
+    int heartbeatRecognitionTask(@Param("id") Long id, @Param("taskId") String taskId,
+                                 @Param("attemptId") String attemptId, @Param("now") LocalDateTime now);
 
     @Transactional
     @Modifying

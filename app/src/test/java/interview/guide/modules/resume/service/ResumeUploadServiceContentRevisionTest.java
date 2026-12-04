@@ -60,8 +60,10 @@ class ResumeUploadServiceContentRevisionTest {
     Long paperId = 7L;
     PracticePaperEntity paper = new PracticePaperEntity();
     paper.setId(paperId);
+    paper.setOwnerId(1L);
     when(ownerScope.currentUserId()).thenReturn(1L);
     when(resumeRepository.findByIdScoped(paperId, 1L)).thenReturn(Optional.of(paper));
+    when(resumeRepository.findByIdForUpdate(paperId)).thenReturn(Optional.of(paper));
     when(paperExtractionProducer.sendExtractTask(eq(paperId), any())).thenReturn(true);
     doAnswer(invocation -> {
       Runnable action = invocation.getArgument(1);

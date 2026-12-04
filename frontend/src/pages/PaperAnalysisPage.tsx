@@ -28,6 +28,9 @@ export default function PaperAnalysisPage() {
     answers,
     report,
     submitting,
+    savingDraft,
+    draftConflict,
+    invalidLocalDraft,
     error,
     questionRefs,
     scoreSummary,
@@ -40,6 +43,9 @@ export default function PaperAnalysisPage() {
     handleRetryInput,
     handleStartPractice,
     handleSubmit,
+    handleSaveDraft,
+    keepServerDraft,
+    keepLocalDraft,
     handleRecognitionConfirmed,
     scrollToQuestion,
   } = usePaperAnalysis();
@@ -63,6 +69,28 @@ export default function PaperAnalysisPage() {
           <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
           <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
         </div>
+      )}
+
+      {stage === 'practice' && draftConflict && (
+        <div className="mb-6 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+          <p>答案在其他设备上有更新，请选择保留哪份答案。</p>
+          <div className="mt-3 flex flex-wrap gap-3">
+            <button type="button" onClick={keepServerDraft} className="rounded-lg border px-3 py-2">
+              使用服务端答案
+            </button>
+            <button type="button" onClick={keepLocalDraft} disabled={invalidLocalDraft}
+                    className="rounded-lg border px-3 py-2 disabled:opacity-50">
+              保留本地答案并覆盖
+            </button>
+          </div>
+        </div>
+      )}
+
+      {stage === 'practice' && !draftConflict && (
+        <button type="button" onClick={handleSaveDraft} disabled={savingDraft || submitting}
+                className="mb-4 rounded-lg border px-3 py-2 text-sm disabled:opacity-50">
+          {savingDraft ? '保存中...' : '保存答案'}
+        </button>
       )}
 
       {stage === 'upload' && (
@@ -124,7 +152,7 @@ export default function PaperAnalysisPage() {
           answeredCount={answeredCount}
           totalFullScore={totalFullScore}
           paperId={paperId ?? sessionPaperId ?? undefined}
-          submitting={submitting}
+          submitting={submitting || savingDraft || !!draftConflict}
           questionRefs={questionRefs}
           onAnswerChange={(index, value) =>
             setAnswers(previous => ({ ...previous, [index]: value }))

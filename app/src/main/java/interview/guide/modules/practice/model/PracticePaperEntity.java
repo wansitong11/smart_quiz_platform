@@ -119,6 +119,12 @@ public class PracticePaperEntity {
     @Column(name = "recognition_attempt_id", length = 36)
     private String recognitionAttemptId;
 
+    @Column(name = "recognition_task_id", length = 36)
+    private String recognitionTaskId;
+
+    @Column(name = "recognition_task_owner_id")
+    private Long recognitionTaskOwnerId;
+
     @Column(name = "recognition_updated_at")
     private java.time.LocalDateTime recognitionUpdatedAt;
 

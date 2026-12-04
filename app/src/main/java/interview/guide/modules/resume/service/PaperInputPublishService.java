@@ -15,6 +15,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.RequiredArgsConstructor;
@@ -40,6 +41,9 @@ public class PaperInputPublishService {
         || !Objects.equals(paper.getInputTaskId(), taskId)
         || !Objects.equals(paper.getInputAttemptId(), attemptId)) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "输入任务执行权已失效");
+    }
+    if (vision && paper.getOwnerId() == null) {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "识别任务缺少归属人，需要人工核对");
     }
     if (prepared == null || prepared.pages().isEmpty() || pages.countByPaperId(paperId) != 0) {
       throw new BusinessException(ErrorCode.BAD_REQUEST, "页面已存在或解析结果为空，请人工核对");
@@ -82,6 +86,10 @@ public class PaperInputPublishService {
     paper.setInputUpdatedAt(now);
     paper.setRecognitionStatus(vision ? RecognitionStatus.PENDING : RecognitionStatus.NONE);
     paper.setRecognitionUpdatedAt(now);
+    if (vision) {
+      paper.setRecognitionTaskId(UUID.randomUUID().toString());
+      paper.setRecognitionTaskOwnerId(paper.getOwnerId());
+    }
     if (!vision) {
       paper.setResumeText(text);
       paper.setAnalysisTaskId(taskId);

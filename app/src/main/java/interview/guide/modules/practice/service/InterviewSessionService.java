@@ -27,6 +27,7 @@ import interview.guide.modules.practice.model.PracticeAnswerEntity;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.practice.model.PaperTree;
+import interview.guide.modules.practice.model.PaperDraftConflictException;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.model.QuestionGenRequestSnapshot;
 import interview.guide.modules.practice.model.SubmitAnswerRequest;
@@ -71,6 +72,7 @@ public class InterviewSessionService implements PracticeSessionPort {
     private final AiCostControl aiCostControl;
     private final TransactionalExecutor transactionalExecutor;
     private final EvaluationSubmissionService evaluationSubmissionService;
+    private final PaperDraftService paperDraftService;
 
     /**
      * 创建新的面试会话
@@ -356,6 +358,14 @@ public class InterviewSessionService implements PracticeSessionPort {
      * 获取会话信息（优先从缓存获取，缓存未命中则从数据库恢复）
      */
     public InterviewSessionDTO getSession(String sessionId) {
+        Optional<PracticeSessionEntity> current = persistenceService.findBySessionId(sessionId);
+        if (current.isPresent() && "PAPER".equals(current.get().getSourceType())) {
+            CachedSession restored = restoreSessionFromEntity(current.get());
+            if (restored == null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND);
+            }
+            return toDTO(restored);
+        }
         // 1. 尝试从 Redis 缓存获取
         Optional<CachedSession> cachedOpt;
         try {
@@ -572,6 +582,7 @@ public class InterviewSessionService implements PracticeSessionPort {
     }
 
     private SubmitAnswerResponse submitAnswerLocked(SubmitAnswerRequest request) {
+        transactionalExecutor.run(() -> evaluationSubmissionService.lockForLegacySubmission(request.sessionId()));
         CachedSession session = getOrRestoreSession(request.sessionId());
         if (session.getStatus() == SessionStatus.COMPLETED
             || session.getStatus() == SessionStatus.EVALUATED) {
@@ -625,7 +636,7 @@ public class InterviewSessionService implements PracticeSessionPort {
                                         SessionStatus newStatus) {
         try {
             transactionalExecutor.run(() -> {
-            evaluationSubmissionService.lockForSubmission(request.sessionId());
+            evaluationSubmissionService.lockForLegacySubmission(request.sessionId());
             persistenceService.saveAnswer(
                 request.sessionId(), index,
                 question.question(), question.category(),
@@ -664,13 +675,20 @@ public class InterviewSessionService implements PracticeSessionPort {
      */
     public BatchSubmitAnswerResponse submitWholePaper(String sessionId,
                                                       List<BatchSubmitAnswerRequest.AnswerItem> answers) {
+        return submitWholePaper(sessionId, answers, null);
+    }
+
+    public BatchSubmitAnswerResponse submitWholePaper(String sessionId,
+                                                      List<BatchSubmitAnswerRequest.AnswerItem> answers,
+                                                      Long expectedRevision) {
         return redisService.executeWithLock(
             SESSION_WRITE_LOCK_PREFIX + sessionId, 3, TimeUnit.SECONDS,
-            () -> submitWholePaperLocked(sessionId, answers));
+            () -> submitWholePaperLocked(sessionId, answers, expectedRevision));
     }
 
     private BatchSubmitAnswerResponse submitWholePaperLocked(String sessionId,
-                                                             List<BatchSubmitAnswerRequest.AnswerItem> answers) {
+                                                             List<BatchSubmitAnswerRequest.AnswerItem> answers,
+                                                             Long expectedRevision) {
         CachedSession session = getOrRestoreSession(sessionId);
         if (session.getStatus() == SessionStatus.COMPLETED
             || session.getStatus() == SessionStatus.EVALUATED) {
@@ -708,13 +726,29 @@ public class InterviewSessionService implements PracticeSessionPort {
         });
 
         transactionalExecutor.run(() -> {
-            evaluationSubmissionService.lockForSubmission(sessionId);
+            PracticeSessionEntity locked = evaluationSubmissionService.lockForSubmission(sessionId);
+            if ("PAPER".equals(locked.getSourceType())) {
+                if (expectedRevision == null || expectedRevision != locked.getAnswersRevision()) {
+                    throw new PaperDraftConflictException(
+                        paperDraftService.current(locked.getAnswersRevision(), sessionId));
+                }
+                locked.setAnswersRevision(locked.getAnswersRevision() + 1);
+            }
             persistenceService.saveWholePaperAnswers(sessionId, questions, submissions);
             evaluationSubmissionService.prepare(sessionId);
         });
-        sessionCache.updateQuestions(sessionId, questions);
-        sessionCache.updateCurrentIndex(sessionId, questions.size());
-        sessionCache.updateSessionStatus(sessionId, SessionStatus.COMPLETED);
+        try {
+            sessionCache.updateQuestions(sessionId, questions);
+            sessionCache.updateCurrentIndex(sessionId, questions.size());
+            sessionCache.updateSessionStatus(sessionId, SessionStatus.COMPLETED);
+        } catch (Exception e) {
+            log.warn("交卷已提交但缓存更新失败: sessionId={}", sessionId, e);
+            try {
+                sessionCache.deleteSession(sessionId);
+            } catch (Exception cacheError) {
+                log.warn("清除过期会话缓存失败: sessionId={}", sessionId, cacheError);
+            }
+        }
         enqueueEvaluationTask(sessionId);
 
         int blankCount = (int) submissions.stream()
@@ -782,6 +816,7 @@ public class InterviewSessionService implements PracticeSessionPort {
     }
 
     private void saveAnswerLocked(SubmitAnswerRequest request) {
+        transactionalExecutor.run(() -> evaluationSubmissionService.lockForLegacySubmission(request.sessionId()));
         CachedSession session = getOrRestoreSession(request.sessionId());
         List<InterviewQuestionDTO> questions = session.getQuestions(objectMapper);
 
@@ -790,30 +825,35 @@ public class InterviewSessionService implements PracticeSessionPort {
             throw new BusinessException(ErrorCode.INTERVIEW_QUESTION_NOT_FOUND, "无效的问题索引: " + index);
         }
 
-        // 更新问题答案
         InterviewQuestionDTO question = questions.get(index);
         InterviewQuestionDTO answeredQuestion = question.withAnswer(request.answer());
-        questions.set(index, answeredQuestion);
-
-        // 更新 Redis 缓存
-        sessionCache.updateQuestions(request.sessionId(), questions);
-
-        // 更新状态为进行中
-        if (session.getStatus() == SessionStatus.CREATED) {
-            sessionCache.updateSessionStatus(request.sessionId(), SessionStatus.IN_PROGRESS);
-        }
-
-        // 保存答案到数据库（不更新currentIndex）
         try {
-            persistenceService.saveAnswer(
-                request.sessionId(), index,
-                question.question(), question.category(),
-                request.answer(), 0, null
-            );
-            persistenceService.updateSessionStatus(request.sessionId(),
-                PracticeSessionEntity.SessionStatus.IN_PROGRESS);
+            transactionalExecutor.run(() -> {
+                evaluationSubmissionService.lockForLegacySubmission(request.sessionId());
+                persistenceService.saveAnswer(request.sessionId(), index,
+                    question.question(), question.category(), request.answer(), 0, null);
+                persistenceService.updateSessionStatus(request.sessionId(),
+                    PracticeSessionEntity.SessionStatus.IN_PROGRESS);
+            });
+        } catch (BusinessException e) {
+            throw e;
         } catch (Exception e) {
-            log.warn("暂存答案到数据库失败: {}", e.getMessage());
+            log.error("暂存答案到数据库失败: sessionId={}, questionIndex={}", request.sessionId(), index, e);
+            throw new BusinessException(ErrorCode.INTERVIEW_ANSWER_SAVE_FAILED, "保存答案失败，请重试");
+        }
+        try {
+            questions.set(index, answeredQuestion);
+            sessionCache.updateQuestions(request.sessionId(), questions);
+            if (session.getStatus() == SessionStatus.CREATED) {
+                sessionCache.updateSessionStatus(request.sessionId(), SessionStatus.IN_PROGRESS);
+            }
+        } catch (Exception e) {
+            log.warn("答案已保存但缓存更新失败: sessionId={}", request.sessionId(), e);
+            try {
+                sessionCache.deleteSession(request.sessionId());
+            } catch (Exception cacheError) {
+                log.warn("清除过期答案缓存失败: sessionId={}", request.sessionId(), cacheError);
+            }
         }
 
         log.info("会话 {} 暂存答案: 问题{}", request.sessionId(), index);
@@ -832,6 +872,7 @@ public class InterviewSessionService implements PracticeSessionPort {
     }
 
     private void completeInterviewLocked(String sessionId) {
+        transactionalExecutor.run(() -> evaluationSubmissionService.lockForLegacySubmission(sessionId));
         CachedSession session = getOrRestoreSession(sessionId);
 
         if (session.getStatus() == SessionStatus.COMPLETED || session.getStatus() == SessionStatus.EVALUATED) {
@@ -839,7 +880,7 @@ public class InterviewSessionService implements PracticeSessionPort {
         }
 
         transactionalExecutor.run(() -> {
-            evaluationSubmissionService.lockForSubmission(sessionId);
+            evaluationSubmissionService.lockForLegacySubmission(sessionId);
             persistenceService.updateSessionStatus(sessionId,
                 PracticeSessionEntity.SessionStatus.COMPLETED);
             evaluationSubmissionService.prepare(sessionId);
@@ -857,8 +898,22 @@ public class InterviewSessionService implements PracticeSessionPort {
      * 获取或恢复会话（优先从缓存获取）
      */
     private CachedSession getOrRestoreSession(String sessionId) {
+        Optional<PracticeSessionEntity> current = persistenceService.findBySessionId(sessionId);
+        if (current.isPresent() && "PAPER".equals(current.get().getSourceType())) {
+            CachedSession restored = restoreSessionFromEntity(current.get());
+            if (restored == null) {
+                throw new BusinessException(ErrorCode.NOT_FOUND);
+            }
+            return restored;
+        }
         // 1. 尝试从 Redis 缓存获取
-        Optional<CachedSession> cachedOpt = sessionCache.getSession(sessionId);
+        Optional<CachedSession> cachedOpt;
+        try {
+            cachedOpt = sessionCache.getSession(sessionId);
+        } catch (Exception e) {
+            log.warn("读取会话缓存失败，尝试从数据库恢复: sessionId={}", sessionId, e);
+            cachedOpt = Optional.empty();
+        }
         if (cachedOpt.isPresent()) {
             // 刷新 TTL
             sessionCache.refreshSessionTTL(sessionId);

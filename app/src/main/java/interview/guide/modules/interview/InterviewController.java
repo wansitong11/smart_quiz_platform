@@ -8,6 +8,7 @@ import interview.guide.common.ai.AiCostEstimateInput;
 import interview.guide.common.ai.AiFeature;
 import interview.guide.common.annotation.RateLimit;
 import interview.guide.common.exception.BusinessException;
+import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.result.Result;
 import interview.guide.modules.practice.model.BatchSubmitAnswerRequest;
 import interview.guide.modules.practice.model.BatchSubmitAnswerResponse;
@@ -17,9 +18,12 @@ import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.interview.model.SessionListItemDTO;
 import interview.guide.modules.practice.model.SubmitAnswerRequest;
 import interview.guide.modules.practice.model.SubmitAnswerResponse;
+import interview.guide.modules.practice.model.PaperDraftRequest;
+import interview.guide.modules.practice.model.PaperDraftConflictException;
 import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.InterviewSessionService;
+import interview.guide.modules.practice.service.PaperDraftService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -56,6 +60,31 @@ public class InterviewController {
     private final InterviewHistoryService historyService;
     private final InterviewPersistenceService persistenceService;
     private final AiCostControl aiCostControl;
+    private final PaperDraftService paperDraftService;
+
+    @GetMapping("/api/interview/sessions/{sessionId}/answers/draft")
+    public Result<?> getPaperDraft(@PathVariable String sessionId) {
+        return Result.success(paperDraftService.read(sessionId));
+    }
+
+    @PutMapping("/api/interview/sessions/{sessionId}/answers/draft")
+    public Result<?> savePaperDraft(@PathVariable String sessionId,
+                                    @Valid @RequestBody PaperDraftRequest request) {
+        return draftResult(paperDraftService.save(sessionId, request));
+    }
+
+    @DeleteMapping("/api/interview/sessions/{sessionId}/answers/draft")
+    public Result<?> clearPaperDraft(@PathVariable String sessionId, @RequestParam long expectedRevision) {
+        return draftResult(paperDraftService.clear(sessionId, expectedRevision));
+    }
+
+    private Result<?> draftResult(PaperDraftService.DraftResult result) {
+        if (result.conflict() != null) {
+            ErrorCode error = ErrorCode.INTERVIEW_ANSWER_REVISION_CONFLICT;
+            return Result.error(error.getCode(), error.getMessage(), result.conflict());
+        }
+        return Result.success(result.saved());
+    }
     
     /**
      * 列出所有面试会话（用于面试记录页）
@@ -162,13 +191,16 @@ public class InterviewController {
     @AiCost(feature = AiFeature.ANSWER_EVALUATE, operation = "submit")
     @RateLimit(dimension = RateLimit.Dimension.GLOBAL, count = 20)
     @RateLimit(dimension = RateLimit.Dimension.IP, count = 5)
-    public Result<BatchSubmitAnswerResponse> submitWholePaper(
+    public Result<?> submitWholePaper(
             @PathVariable String sessionId,
             @Valid @RequestBody BatchSubmitAnswerRequest request) {
         log.info("整卷交卷: 会话{}, 提交{}题", sessionId, request.answers().size());
         reserveAnswerEvaluation(request.answers().size());
         try {
-            return Result.success(sessionService.submitWholePaper(sessionId, request.answers()));
+            return Result.success(sessionService.submitWholePaper(sessionId, request.answers(), request.expectedRevision()));
+        } catch (PaperDraftConflictException e) {
+            finalizeCurrentAiOperation();
+            return Result.error(e.getCode(), e.getMessage(), e.getConflict());
         } catch (RuntimeException e) {
             finalizeCurrentAiOperation();
             throw e;

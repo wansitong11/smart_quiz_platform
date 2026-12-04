@@ -117,6 +117,13 @@ public interface PaperPageRepository extends JpaRepository<PaperPageEntity, Long
 
   @Transactional
   @Modifying
+  @Query("UPDATE PaperPageEntity p SET p.status = 'PENDING', "
+      + "p.recognitionAttemptId = null, p.updatedAt = :now "
+      + "WHERE p.paperId = :paperId AND p.status = 'PROCESSING'")
+  int resetProcessingPages(@Param("paperId") Long paperId, @Param("now") LocalDateTime now);
+
+  @Transactional
+  @Modifying
   void deleteByPaperId(Long paperId);
 
   @Transactional

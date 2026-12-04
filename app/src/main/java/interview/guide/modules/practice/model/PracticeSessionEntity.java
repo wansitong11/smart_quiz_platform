@@ -44,6 +44,9 @@ public class PracticeSessionEntity {
 
     @Column(name = "source_analysis_task_id", length = 36)
     private String sourceAnalysisTaskId;
+
+    @Column(name = "answers_revision", nullable = false)
+    private long answersRevision;
     
     // 练习学科
     @Column(length = 64)

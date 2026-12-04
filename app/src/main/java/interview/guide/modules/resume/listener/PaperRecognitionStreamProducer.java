@@ -22,7 +22,9 @@ public class PaperRecognitionStreamProducer
 
   private final ResumeRepository resumeRepository;
 
-  record RecognitionTaskPayload(Long paperId, String inputTaskId, boolean route) {
+  static final String RECOGNITION_TASK_ID = "recognitionTaskId";
+
+  record RecognitionTaskPayload(Long paperId, String inputTaskId, String recognitionTaskId, boolean route) {
   }
 
   public PaperRecognitionStreamProducer(RedisService redisService, ResumeRepository resumeRepository) {
@@ -31,16 +33,32 @@ public class PaperRecognitionStreamProducer
   }
 
   public boolean sendRecognitionTask(Long paperId) {
+    return sendRecognitionTask(paperId, null);
+  }
+
+  public boolean sendRecognitionTask(Long paperId, String expectedTaskId) {
     PaperFlowLog.event("PAPER_RECOGNITION_PRODUCER_REQUEST paperId={}", paperId);
-    String inputTaskId = resumeRepository.findById(paperId)
-        .map(paper -> paper.getInputTaskId()).orElse(null);
-    boolean sent = sendTask(new RecognitionTaskPayload(paperId, inputTaskId, false));
+    var paper = resumeRepository.findById(paperId).orElse(null);
+    if (paper == null || paper.getRecognitionTaskId() == null
+        || (expectedTaskId != null && !expectedTaskId.equals(paper.getRecognitionTaskId()))
+        || paper.getRecognitionTaskOwnerId() == null
+        || !paper.getRecognitionTaskOwnerId().equals(paper.getOwnerId())) {
+      return false;
+    }
+    boolean sent = sendTask(new RecognitionTaskPayload(paperId, paper.getInputTaskId(),
+        paper.getRecognitionTaskId(), false));
     PaperFlowLog.event("PAPER_RECOGNITION_PRODUCER_RESULT paperId={}, sent={}", paperId, sent);
     return sent;
   }
 
   public boolean sendInputRoute(Long paperId, String inputTaskId) {
-    return sendTask(new RecognitionTaskPayload(paperId, inputTaskId, true));
+    var paper = resumeRepository.findById(paperId).orElse(null);
+    if (paper == null || !inputTaskId.equals(paper.getInputTaskId())
+        || paper.getRecognitionTaskId() == null || paper.getRecognitionTaskOwnerId() == null
+        || !paper.getRecognitionTaskOwnerId().equals(paper.getOwnerId())) {
+      return false;
+    }
+    return sendTask(new RecognitionTaskPayload(paperId, inputTaskId, paper.getRecognitionTaskId(), true));
   }
 
   @Override
@@ -58,6 +76,7 @@ public class PaperRecognitionStreamProducer
     Map<String, String> message = new LinkedHashMap<>();
     message.put(AsyncTaskStreamConstants.FIELD_PAPER_ID, payload.paperId().toString());
     message.put(AsyncTaskStreamConstants.FIELD_RETRY_COUNT, "0");
+    message.put(RECOGNITION_TASK_ID, payload.recognitionTaskId());
     if (payload.inputTaskId() != null) {
       message.put(AsyncTaskStreamConstants.FIELD_TASK_ID, payload.inputTaskId());
     }
@@ -74,12 +93,8 @@ public class PaperRecognitionStreamProducer
     if (payload.route()) {
       return;
     }
-    if (payload.inputTaskId() == null) {
-      resumeRepository.failRecognitionIfPending(payload.paperId(), truncateError(error), LocalDateTime.now());
-    } else {
-      resumeRepository.failRecognitionInputIfPending(
-          payload.paperId(), payload.inputTaskId(), truncateError(error), LocalDateTime.now());
-    }
+    resumeRepository.failRecognitionTaskIfPending(
+        payload.paperId(), payload.recognitionTaskId(), truncateError(error), LocalDateTime.now());
   }
 
   @Override

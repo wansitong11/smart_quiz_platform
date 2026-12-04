@@ -264,12 +264,12 @@ main() {
   log "使用构建产物: $JAR"
 
   assert_isolated
-  seed_data
   start_blackhole
 
-  # ---------- 第一次启动：跑通"上传恢复"，并让切题任务真正挂起 ----------
+  # ---------- 第一次启动：表结构由 Flyway 建好之后，再落种子数据 ----------
   start_app "first"
   wait_ready
+  seed_data
 
   wait_sql "SELECT input_upload_status FROM practice_papers WHERE id = $P1_ID" \
     "UPLOADED" 120 "P1 原文件上传状态"

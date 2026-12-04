@@ -43,6 +43,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -88,7 +89,8 @@ class PaperAttemptServiceTest {
     lenient().when(ownerScope.currentUserId()).thenReturn(42L);
     lenient().when(extractionAvailability.review(any(), any(), any())).thenAnswer(invocation -> {
       List<PracticeSessionEntity> sessions = invocation.getArgument(1);
-      PracticeSessionEntity session = sessions.stream().findFirst().orElse(null);
+      PracticeSessionEntity session = sessions == null
+          ? null : sessions.stream().findFirst().orElse(null);
       return new PaperExtractionAvailability.ReviewOutcome(
           session == null
               ? AnalysisAvailability.MANUAL_REVIEW_REQUIRED
@@ -499,9 +501,9 @@ class PaperAttemptServiceTest {
           .thenReturn(List.of(completedSession));
       when(interviewPersistenceService.findPaperSessionIdsWithAnswers(PAPER_ID))
           .thenReturn(Set.of());
-      when(extractionAvailability.review(eq(legacyPaper), any(), any()))
-          .thenReturn(new PaperExtractionAvailability.ReviewOutcome(
-              AnalysisAvailability.LEGACY_UNVERIFIED, null, completedSession, CURRENT_CONTENT_REVISION));
+      doReturn(new PaperExtractionAvailability.ReviewOutcome(
+          AnalysisAvailability.LEGACY_UNVERIFIED, null, completedSession, CURRENT_CONTENT_REVISION))
+          .when(extractionAvailability).review(eq(legacyPaper), any(), any());
 
       assertThatThrownBy(() -> service.startAttempt(PAPER_ID))
           .isInstanceOf(BusinessException.class)

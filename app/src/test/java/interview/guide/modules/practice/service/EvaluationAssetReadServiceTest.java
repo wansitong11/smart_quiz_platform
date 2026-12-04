@@ -53,10 +53,13 @@ class EvaluationAssetReadServiceTest {
   @DisplayName("没有请求上下文仍按持久 owner 和引用读取任意状态素材")
   void readsHistoryWithoutRequestIdentity() {
     PaperAssetPort.Asset asset = new PaperAssetPort.Asset("historical-asset", "FIGURE", "STEM", new byte[] {1});
-    when(assets.findForRead(7L, "historical-asset")).thenReturn(Optional.of(asset));
+    when(assets.findForGrading(7L, "historical-asset")).thenReturn(Optional.of(asset));
 
-    assertThat(service.find(7L, "historical-asset", access)).contains(asset);
+    var authorized = service.authorize(access).orElseThrow();
+    assertThat(service.find(authorized, "historical-asset")).contains(asset);
+    assertThat(service.find(authorized, "historical-asset")).contains(asset);
 
+    verify(sessions).findBySessionId("session");
     verify(assets, never()).find(any(), any());
   }
 
@@ -70,21 +73,22 @@ class EvaluationAssetReadServiceTest {
       case "task" -> session.setEvaluateTaskId("new-task");
       case "attempt" -> session.setEvaluateAttemptId("new-attempt");
       case "status" -> session.setEvaluateStatus(AsyncTaskStatus.COMPLETED);
-      case "paper" -> session.setResumeId(99L);
+      case "paper" -> session.setResumeId(null);
       case "json" -> session.setPaperJson("invalid-json");
       default -> throw new IllegalArgumentException(mismatch);
     }
 
-    assertThat(service.find(7L, "historical-asset", access)).isEmpty();
+    assertThat(service.authorize(access)).isEmpty();
 
-    verify(assets, never()).findForRead(any(), any());
+    verify(assets, never()).findForGrading(any(), any());
   }
 
   @Test
   @DisplayName("标题里的同名字符串不算素材引用")
   void titleTextNeverGrantsAccess() {
-    assertThat(service.find(7L, "title-only-asset", access)).isEmpty();
+    var authorized = service.authorize(access).orElseThrow();
+    assertThat(service.find(authorized, "title-only-asset")).isEmpty();
 
-    verify(assets, never()).findForRead(any(), any());
+    verify(assets, never()).findForGrading(any(), any());
   }
 }

@@ -6,7 +6,7 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.infrastructure.file.FileStorageService;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.service.EvaluationAssetReadService;
-import interview.guide.modules.practice.service.EvaluationAssetReadService.EvaluationAccess;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.AuthorizedAssets;
 import interview.guide.modules.practice.port.PaperAssetPort;
 import interview.guide.modules.interview.service.VisualQuestionEvaluationService.VisualGradeDTO;
 import interview.guide.modules.resume.model.PaperAssetEntity;
@@ -37,6 +37,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -109,8 +110,8 @@ class VisualQuestionEvaluationServiceTest {
   @Test
   @DisplayName("历史评分只传授权的冻结素材，不按当前页号加载整页")
   void historicalEvaluationUsesAuthorizedAssetsOnly() {
-    EvaluationAccess access = new EvaluationAccess("session", "task", "attempt");
-    when(evaluationAssets.find(16L, "p1a1", access)).thenReturn(Optional.of(
+    AuthorizedAssets access = mock(AuthorizedAssets.class);
+    when(evaluationAssets.find(access, "p1a1")).thenReturn(Optional.of(
         new PaperAssetPort.Asset("p1a1", "FIGURE", "STEM", new byte[] {1, 2, 3})));
     when(providerRegistry.getDefaultVisionChatClient()).thenReturn(chatClient);
     stubInvoker();
@@ -126,7 +127,7 @@ class VisualQuestionEvaluationServiceTest {
   @Test
   @DisplayName("历史素材未授权时只转人工复核，不读取当前整页兜底")
   void unprovenHistoryDoesNotFallbackToCurrentPage() {
-    EvaluationAccess access = new EvaluationAccess("session", "task", "attempt");
+    AuthorizedAssets access = mock(AuthorizedAssets.class);
 
     VisualGradeDTO result = service.grade(16L, visualQuestion(), List.of("unreferenced"), access);
 

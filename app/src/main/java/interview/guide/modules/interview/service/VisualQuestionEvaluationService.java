@@ -14,6 +14,7 @@ import interview.guide.modules.practice.port.PaperAssetPort;
 import interview.guide.modules.practice.port.PaperAssetPort.Asset;
 import interview.guide.modules.practice.service.EvaluationAssetReadService;
 import interview.guide.modules.practice.service.EvaluationAssetReadService.EvaluationAccess;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.AuthorizedAssets;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.chat.prompt.PromptTemplate;
 import org.springframework.ai.content.Media;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * 依赖图形的主观题批改：把原图和学生文字描述一起交给视觉模型。
@@ -94,7 +96,7 @@ public class VisualQuestionEvaluationService {
   }
 
   public VisualGradeDTO grade(Long paperId, InterviewQuestionDTO question,
-                              List<String> assetIds, EvaluationAccess access) {
+                              List<String> assetIds, AuthorizedAssets access) {
     if (question.userAnswer() == null || question.userAnswer().isBlank()) {
       return VisualGradeDTO.unanswered(question.questionIndex());
     }
@@ -128,6 +130,10 @@ public class VisualQuestionEvaluationService {
         result.needsManualReview(),
         result.confidence() == null ? 0 : Math.max(0, Math.min(100, result.confidence()))
     );
+  }
+
+  public Optional<AuthorizedAssets> authorize(EvaluationAccess access) {
+    return evaluationAssets.authorize(access);
   }
 
   private VisualGradeDTO invokeVisualGrade(
@@ -179,7 +185,7 @@ public class VisualQuestionEvaluationService {
   }
 
   private LoadedMedia loadMedia(Long paperId, InterviewQuestionDTO question,
-                                List<String> assetIds, EvaluationAccess access) {
+                                List<String> assetIds, AuthorizedAssets access) {
     List<Media> media = new ArrayList<>();
     StringBuilder guide = new StringBuilder();
     LinkedHashSet<String> unique = new LinkedHashSet<>(assetIds == null ? List.of() : assetIds);
@@ -188,7 +194,7 @@ public class VisualQuestionEvaluationService {
         continue;
       }
       (access == null ? assetService.find(paperId, assetId)
-          : evaluationAssets.find(paperId, assetId, access)).ifPresent(asset -> {
+          : evaluationAssets.find(access, assetId)).ifPresent(asset -> {
         media.add(toMedia(asset));
         guide.append("图片 ").append(media.size())
             .append("：asset=").append(asset.key())

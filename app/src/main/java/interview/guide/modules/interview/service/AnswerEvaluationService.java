@@ -2,6 +2,7 @@ package interview.guide.modules.interview.service;
 
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.EvaluationAssetReadService.EvaluationAccess;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.AuthorizedAssets;
 
 import interview.guide.common.ai.VisionRequestRejectedException;
 import interview.guide.common.evaluation.EvaluationReport;
@@ -138,8 +139,10 @@ public class AnswerEvaluationService {
         ? Map.of()
         : EvaluationContextBuilder.collectQuestionAssetIds(paperTree);
     Map<Integer, VisualGradeDTO> grades = new LinkedHashMap<>();
+    AuthorizedAssets authorized = access == null ? null
+        : visualQuestionEvaluationService.authorize(access).orElse(null);
     for (InterviewQuestionDTO question : visualQuestions) {
-      if (paperId == null) {
+      if (paperId == null || (access != null && authorized == null)) {
         grades.put(question.questionIndex(), VisualGradeDTO.manualReview(
             question.questionIndex(), "缺少试卷原图，无法自动判断，请人工复核。"));
         continue;
@@ -148,7 +151,7 @@ public class AnswerEvaluationService {
         List<String> assetIds = assetIdsByQuestion.getOrDefault(question.questionIndex(), List.of());
         grades.put(question.questionIndex(), access == null
             ? visualQuestionEvaluationService.grade(paperId, question, assetIds)
-            : visualQuestionEvaluationService.grade(paperId, question, assetIds, access));
+            : visualQuestionEvaluationService.grade(paperId, question, assetIds, authorized));
       } catch (VisionRequestRejectedException e) {
         throw e;
       } catch (Exception e) {

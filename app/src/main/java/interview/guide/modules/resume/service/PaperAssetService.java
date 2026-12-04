@@ -76,12 +76,13 @@ public class PaperAssetService {
     List<PaperAssetEntity> prepared = new ArrayList<>();
     Map<String, String> keyMapping = new LinkedHashMap<>();
     for (DocAsset asset : assets) {
-      String versionedKey = PaperAssetKey.versioned(asset.key(), attemptId);
-      String storageKey = null;
-      if (asset.bytes() != null && asset.bytes().length > 0) {
-        storageKey = inputObjects.uploadAsset(paperId, paperId + "-" + versionedKey + ".jpg",
-            taskId, attemptId, asset.bytes());
+      if (asset.bytes() == null || asset.bytes().length == 0) {
+        throw new BusinessException(ErrorCode.BAD_REQUEST, "输入素材内容为空");
       }
+      byte[] snapshot = asset.bytes().clone();
+      String versionedKey = PaperAssetKey.versioned(asset.key(), attemptId);
+      String storageKey = inputObjects.uploadAsset(paperId, paperId + "-" + versionedKey + ".jpg",
+          taskId, attemptId, snapshot);
       PaperAssetEntity entity = new PaperAssetEntity();
       entity.setPaperId(paperId);
       entity.setPageNo(pageNo);
@@ -90,10 +91,8 @@ public class PaperAssetService {
       entity.setKind(asset.kind().name());
       entity.setRole(asset.role() == null ? null : asset.role().name());
       entity.setStorageKey(storageKey);
-      if (asset.bytes() != null && asset.bytes().length > 0) {
-        entity.setContentSha256(storageService.sha256Hex(asset.bytes()));
-        entity.setContentLength((long) asset.bytes().length);
-      }
+      entity.setContentSha256(storageService.sha256Hex(snapshot));
+      entity.setContentLength((long) snapshot.length);
       entity.setAnchorLine(asset.anchorLineIndex());
       entity.setAnchorText(asset.anchorText());
       entity.setLayout(asset.layout());

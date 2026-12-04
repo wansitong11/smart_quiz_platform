@@ -1,6 +1,7 @@
 package interview.guide.modules.resume.service;
 
 import interview.guide.infrastructure.file.FileStorageService;
+import interview.guide.common.exception.BusinessException;
 import interview.guide.modules.resume.document.AssetKind;
 import interview.guide.modules.resume.document.AssetRole;
 import interview.guide.modules.resume.document.DocAsset;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -26,10 +28,11 @@ class PaperAssetServiceGenerationTest {
 
   private final PaperAssetRepository repository = mock(PaperAssetRepository.class);
   private final FileStorageService storageService = mock(FileStorageService.class);
+  private final PaperInputObjectService inputObjects = mock(PaperInputObjectService.class);
   private final PaperRecognitionObjectService recognitionObjects =
       mock(PaperRecognitionObjectService.class);
   private final PaperAssetService service =
-      new PaperAssetService(repository, storageService, mock(PaperInputObjectService.class),
+      new PaperAssetService(repository, storageService, inputObjects,
           recognitionObjects, mock(PaperOptionTileWriteService.class));
 
   @Test
@@ -83,6 +86,26 @@ class PaperAssetServiceGenerationTest {
         .containsExactly("digest");
     assertThat(first.entities()).extracting(PaperAssetEntity::getContentLength)
         .containsExactly(3L);
+  }
+
+  @Test
+  @DisplayName("输入素材必须有内容证明，不能写入没有字节的占位素材")
+  void inputAssetsRequireBytesAndStoreProof() {
+    DocAsset empty = new DocAsset("figure", AssetKind.FIGURE, AssetRole.STEM,
+        null, null, null, null, null, null, 1, 1);
+    assertThatThrownBy(() -> service.prepareInputGeneration(1L, 1, List.of(empty), "task", "attempt"))
+        .isInstanceOf(BusinessException.class);
+    verify(inputObjects, never()).uploadAsset(any(), anyString(), anyString(), anyString(), any());
+
+    when(inputObjects.uploadAsset(any(), anyString(), anyString(), anyString(), any())).thenReturn("key");
+    when(storageService.sha256Hex(any())).thenReturn("digest");
+    DocAsset valid = new DocAsset("figure", AssetKind.FIGURE, AssetRole.STEM,
+        new byte[] {1, 2}, null, null, null, null, null, 1, 1);
+    var result = service.prepareInputGeneration(1L, 1, List.of(valid), "task", "attempt");
+    assertThat(result.entities()).singleElement().satisfies(asset -> {
+      assertThat(asset.getContentSha256()).isEqualTo("digest");
+      assertThat(asset.getContentLength()).isEqualTo(2L);
+    });
   }
 
   @Test

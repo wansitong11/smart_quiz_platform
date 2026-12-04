@@ -367,29 +367,6 @@ public class PaperRecognitionService {
     PaperFlowLog.event("PAPER_INPUT_RETRY_ENQUEUED paperId={}", paperId);
   }
 
-  private void cleanupOriginalFiles(List<String> storageKeys) {
-    for (String storageKey : storageKeys) {
-      try {
-        storageService.deleteIfExists(storageKey);
-      } catch (Exception e) {
-        PaperFlowLog.error("PAPER_INPUT_ORIGINAL_CLEANUP_FAILED key={}", e, storageKey);
-      }
-    }
-  }
-
-  private void abandonUnusableInputRegistration(Long paperId) {
-    try {
-      transactionalExecutor.run(() -> {
-        paperInputFileRepository.deleteByPaperId(paperId);
-        resumeRepository.deleteById(paperId);
-      });
-    } catch (Exception e) {
-      resumeRepository.failInputIfPending(
-          paperId, "原始文件保存失败，请重新上传", LocalDateTime.now());
-      PaperFlowLog.error("PAPER_INPUT_REGISTRATION_CLEANUP_FAILED paperId={}", e, paperId);
-    }
-  }
-
   private record PreparedUpload(String filename, byte[] bytes, String contentType, long size) {
   }
 
@@ -1796,51 +1773,6 @@ public class PaperRecognitionService {
   private PaperPageEntity requirePage(Long paperId, int pageNo) {
     return pageRepository.findByPaperIdAndPageNo(paperId, pageNo)
         .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "第 " + pageNo + " 页不存在"));
-  }
-
-  private void cleanup(Long paperId, List<String> uploadedKeys) {
-    for (String key : uploadedKeys) {
-      try {
-        storageService.deleteIfExists(key);
-      } catch (Exception e) {
-        log.warn("清理页图失败: key={}", key, e);
-        PaperFlowLog.error("UPLOAD_CLEANUP_IMAGE_FAILED key={}", e, key);
-      }
-    }
-    try {
-      assetService.deleteByPaperId(paperId);
-      pageRepository.deleteByPaperId(paperId);
-      resumeRepository.deleteById(paperId);
-    } catch (Exception e) {
-      log.warn("清理识别失败的上传记录失败: paperId={}", paperId, e);
-      PaperFlowLog.error("UPLOAD_CLEANUP_DATABASE_FAILED paperId={}", e, paperId);
-    }
-  }
-
-  /**
-   * 输入处理失败时只清理本次已生成的页 / 页图 / 资源，保留原始文件与试卷壳记录。
-   */
-  void cleanupInputArtifacts(Long paperId, List<String> uploadedKeys) {
-    Set<String> imageKeys = new LinkedHashSet<>(uploadedKeys);
-    pageRepository.findByPaperIdOrderByPageNoAsc(paperId).stream()
-        .map(PaperPageEntity::getImageKey)
-        .filter(Objects::nonNull)
-        .forEach(imageKeys::add);
-    for (String key : imageKeys) {
-      try {
-        storageService.deleteIfExists(key);
-      } catch (Exception e) {
-        log.warn("清理输入处理页图失败: key={}", key, e);
-        PaperFlowLog.error("INPUT_CLEANUP_IMAGE_FAILED key={}", e, key);
-      }
-    }
-    try {
-      assetService.deleteByPaperId(paperId);
-      pageRepository.deleteByPaperId(paperId);
-    } catch (Exception e) {
-      log.warn("清理输入处理页资源失败: paperId={}", paperId, e);
-      PaperFlowLog.error("INPUT_CLEANUP_DATABASE_FAILED paperId={}", e, paperId);
-    }
   }
 
   private boolean isPdf(String contentType) {

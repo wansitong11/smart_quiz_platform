@@ -20,12 +20,11 @@ import interview.guide.modules.practice.model.SubmitAnswerRequest;
 import interview.guide.modules.practice.model.SubmitAnswerResponse;
 import interview.guide.modules.practice.model.PaperDraftRequest;
 import interview.guide.modules.practice.model.PaperDraftConflictException;
-import interview.guide.modules.practice.model.PracticeSessionEntity;
-import interview.guide.modules.practice.port.PaperAssetPort;
 import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.InterviewSessionService;
 import interview.guide.modules.practice.service.PaperDraftService;
+import interview.guide.modules.practice.service.SessionAssetReadService;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -63,7 +62,7 @@ public class InterviewController {
     private final InterviewPersistenceService persistenceService;
     private final AiCostControl aiCostControl;
     private final PaperDraftService paperDraftService;
-    private final PaperAssetPort paperAssetPort;
+    private final SessionAssetReadService sessionAssetReadService;
 
     @GetMapping("/api/interview/sessions/{sessionId}/answers/draft")
     public Result<?> getPaperDraft(@PathVariable String sessionId) {
@@ -285,21 +284,10 @@ public class InterviewController {
     @GetMapping("/api/interview/sessions/{sessionId}/assets/{assetKey}")
     public ResponseEntity<byte[]> getSessionAsset(@PathVariable String sessionId,
                                                   @PathVariable String assetKey) {
-        PracticeSessionEntity session = persistenceService.findBySessionId(sessionId)
-            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "答题记录不存在或无权访问"));
-        String paperJson = session.getPaperJson();
-        if (paperJson == null || !paperJson.contains("\"" + assetKey + "\"")) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "资源不存在或无权访问");
-        }
-        Long paperId = session.getResumeId();
-        if (paperId == null) {
-            throw new BusinessException(ErrorCode.NOT_FOUND, "资源不存在或无权访问");
-        }
-        PaperAssetPort.Asset asset = paperAssetPort.findForRead(paperId, assetKey)
-            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "资源不存在或无权访问"));
+        byte[] bytes = sessionAssetReadService.readForCurrentUser(sessionId, assetKey);
         return ResponseEntity.ok()
             .contentType(MediaType.IMAGE_JPEG)
-            .body(asset.bytes());
+            .body(bytes);
     }
     
     /**

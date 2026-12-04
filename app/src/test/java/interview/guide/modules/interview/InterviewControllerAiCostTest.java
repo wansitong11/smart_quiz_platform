@@ -14,7 +14,7 @@ import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.InterviewSessionService;
 import interview.guide.modules.practice.service.PaperDraftService;
-import interview.guide.modules.practice.port.PaperAssetPort;
+import interview.guide.modules.practice.service.SessionAssetReadService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -50,7 +50,7 @@ class InterviewControllerAiCostTest {
   @Mock
   private PaperDraftService paperDraftService;
   @Mock
-  private PaperAssetPort paperAssetPort;
+  private SessionAssetReadService sessionAssetReadService;
 
   private InterviewController controller;
 
@@ -58,7 +58,7 @@ class InterviewControllerAiCostTest {
   void setUp() {
     controller = new InterviewController(
         sessionService, historyService, persistenceService, aiCostControl, paperDraftService,
-        paperAssetPort);
+        sessionAssetReadService);
     AiCallContextHolder.set(new AiCallContext(
         7L, AiFeature.ANSWER_EVALUATE, "submit", "request-1", "operation-1", "SYNC"));
   }

@@ -614,17 +614,6 @@ public class KnowledgeBaseQueryService {
     }
 
     /**
-     * 不带工具的降级生成：上下文（资料片段 + 对话记录）已经在提示词里，
-     * 只是把「工具契约」换成旧版严格提示词，保证厂商不支持流式工具调用时体验不退化。
-     */
-    private Flux<String> streamWithoutTools(String systemPrompt, String userPrompt,
-                                            Long sessionId,
-                                            RagQueryTraceCollector collector, long totalStart) {
-        return answerService.streamWithoutTools(systemPrompt, userPrompt, sessionId, collector,
-            totalStart, llmProviderRegistry, settlement, ragMetrics);
-    }
-
-    /**
      * 片段最高相似度（用于轨迹里的检索质量观测）。
      */
     private Double topScoreOf(List<Document> docs) {

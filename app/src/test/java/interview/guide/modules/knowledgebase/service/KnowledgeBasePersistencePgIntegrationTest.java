@@ -35,12 +35,9 @@ import org.springframework.boot.persistence.autoconfigure.EntityScan;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DataSourceTransactionManager;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -56,6 +53,12 @@ class KnowledgeBasePersistencePgIntegrationTest {
   private static KnowledgeBaseRepository knowledgeBases;
   private static PlatformTransactionManager transactionManager;
   private static ObjectMapper mapper;
+  private static final java.util.List<String> SYSTEM_PROPERTIES_SET = new java.util.ArrayList<>();
+
+  private static void setSystemProperty(String key, String value) {
+    System.setProperty(key, value);
+    SYSTEM_PROPERTIES_SET.add(key);
+  }
 
   @BeforeAll
   static void startIsolatedRepositories() {
@@ -63,26 +66,29 @@ class KnowledgeBasePersistencePgIntegrationTest {
     assertThat(System.getenv("RUNNER_ENVIRONMENT")).isEqualTo("github-hosted");
     assertThat(System.getenv("RAG_PG_URL")).isEqualTo("jdbc:postgresql://localhost:5432/rag_it");
     assertThat(System.getenv("RAG_PG_USER")).isEqualTo("it");
-    var dataSource = new DriverManagerDataSource(
-        System.getenv("RAG_PG_URL"), System.getenv("RAG_PG_USER"), System.getenv("RAG_PG_PASSWORD"));
+    // 关键覆盖必须走系统属性：SpringApplicationBuilder.properties(...) 是最低优先级 defaultProperties，
+    // 会被主 application.yml（datasource 默认 postgres、flyway.enabled=true、dashscope key 占位）反向覆盖，
+    // 导致连接用 postgres 用户且触发 Spring Flyway。系统属性优先级高于 application.yml，能保证隔离连 rag_it 且关掉自动 Flyway。
+    setSystemProperty("spring.datasource.url", System.getenv("RAG_PG_URL"));
+    setSystemProperty("spring.datasource.username", System.getenv("RAG_PG_USER"));
+    setSystemProperty("spring.datasource.password", System.getenv("RAG_PG_PASSWORD"));
+    setSystemProperty("spring.datasource.driver-class-name", "org.postgresql.Driver");
+    setSystemProperty("spring.jpa.hibernate.ddl-auto", "validate");
+    setSystemProperty("spring.jpa.open-in-view", "false");
+    setSystemProperty("spring.flyway.enabled", "false");
+    setSystemProperty("spring.ai.vectorstore.pgvector.initialize-schema", "false");
+    setSystemProperty("app.ai.providers.dashscope.api-key", "test-only-key");
+    setSystemProperty("app.ai.providers.dashscope-vl.api-key", "test-only-key");
+    setSystemProperty("app.ai.providers.dashscope-3.7.api-key", "test-only-key");
+    setSystemProperty("app.ai.providers.dashscope-3.7-vl.api-key", "test-only-key");
+    setSystemProperty("app.voice-interview.qwen.asr.api-key", "test-only-key");
+    setSystemProperty("app.voice-interview.qwen.tts.api-key", "test-only-key");
+    // 手动 Flyway 迁移到 rag_it（用户 it）：真实 knowledge_bases / vector_store 表结构。
     org.flywaydb.core.Flyway.configure().dataSource(
         System.getenv("RAG_PG_URL"), System.getenv("RAG_PG_USER"), System.getenv("RAG_PG_PASSWORD"))
         .locations("classpath:db/migration").load().migrate();
     context = new SpringApplicationBuilder(KnowledgeBaseJpaConfig.class)
-        .web(WebApplicationType.NONE).properties("spring.datasource.url=" + System.getenv("RAG_PG_URL"),
-            "spring.datasource.username=" + System.getenv("RAG_PG_USER"),
-            "spring.datasource.password=" + System.getenv("RAG_PG_PASSWORD"),
-            "spring.datasource.driver-class-name=org.postgresql.Driver",
-            "spring.jpa.hibernate.ddl-auto=validate",
-            "spring.jpa.open-in-view=false",
-            "spring.ai.vectorstore.pgvector.initialize-schema=false",
-            "app.ai.providers.dashscope.api-key=test-only-key",
-            "app.ai.providers.dashscope-vl.api-key=test-only-key",
-            "app.ai.providers.dashscope-3.7.api-key=test-only-key",
-            "app.ai.providers.dashscope-3.7-vl.api-key=test-only-key",
-            "app.voice-interview.qwen.asr.api-key=test-only-key",
-            "app.voice-interview.qwen.tts.api-key=test-only-key",
-            "spring.flyway.enabled=false")
+        .web(WebApplicationType.NONE)
         .run();
     jdbc = context.getBean(JdbcTemplate.class);
     assertThat(jdbc.queryForObject("SELECT current_database()", String.class)).isEqualTo("rag_it");
@@ -93,6 +99,9 @@ class KnowledgeBasePersistencePgIntegrationTest {
 
   @AfterAll
   static void closeRepositories() {
+    for (String key : SYSTEM_PROPERTIES_SET) {
+      System.clearProperty(key);
+    }
     if (context != null) {
       context.close();
     }

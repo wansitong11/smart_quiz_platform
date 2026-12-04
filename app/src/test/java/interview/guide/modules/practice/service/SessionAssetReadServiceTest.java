@@ -3,6 +3,9 @@ package interview.guide.modules.practice.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import interview.guide.common.exception.BusinessException;
@@ -51,6 +54,17 @@ class SessionAssetReadServiceTest {
         () -> service.readForCurrentUser("s1", "a1"));
 
     assertThat(error.getCode()).isEqualTo(ErrorCode.NOT_FOUND.getCode());
+  }
+
+  @Test
+  void rejectsNullCurrentUserWithoutQueryingRepository() {
+    when(ownerScope.currentUserId()).thenReturn(null);
+
+    BusinessException error = assertThrows(BusinessException.class,
+        () -> service.readForCurrentUser("s1", "a1"));
+
+    assertThat(error.getCode()).isEqualTo(ErrorCode.NOT_FOUND.getCode());
+    verify(sessionRepository, never()).findBySessionIdScoped(any(), any());
   }
 
   @Test

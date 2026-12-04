@@ -47,6 +47,11 @@ public class SessionAssetReadService {
    */
   public byte[] readForCurrentUser(String sessionId, String assetKey) {
     Long userId = ownerScope.currentUserId();
+    // 没有登录上下文时不允许按“管理员查全部”读取会话素材：统一按不存在处理，
+    // 避免 findBySessionIdScoped 把 ownerId=null 解释成跨用户读取。
+    if (userId == null) {
+      throw notFound();
+    }
     PracticeSessionEntity session = sessionRepository
         .findBySessionIdScoped(sessionId, userId)
         .orElseThrow(SessionAssetReadService::notFound);

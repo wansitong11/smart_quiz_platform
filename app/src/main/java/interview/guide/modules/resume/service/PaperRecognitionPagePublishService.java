@@ -160,10 +160,12 @@ public class PaperRecognitionPagePublishService {
         notes, model, geometry, now) != 1) {
       return false;
     }
-    for (String key : expectedKeys) {
+    for (String key : expectedKeys.stream().sorted().toList()) {
       Long publishEpoch = jdbc.queryForObject("SELECT upload_epoch FROM paper_recognition_object_candidates "
-              + "WHERE object_key = ? AND state = 'UPLOADED' AND verified = TRUE FOR UPDATE",
-          Long.class, key);
+              + "WHERE object_key = ? AND paper_id = ? AND recognition_task_id = ? "
+              + "AND recognition_attempt_id = ? AND owner_id = ? AND page_no = ? "
+              + "AND page_attempt_id = ? AND state = 'UPLOADED' AND verified = TRUE FOR UPDATE",
+          Long.class, key, paperId, taskId, attemptId, ownerId, pageNo, pageAttemptId);
       int updated = jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'PUBLISHING' "
               + "WHERE object_key = ? AND paper_id = ? AND recognition_task_id = ? "
               + "AND recognition_attempt_id = ? AND owner_id = ? AND page_no = ? "
@@ -175,7 +177,7 @@ public class PaperRecognitionPagePublishService {
       }
     }
     assets.saveAll(prepared);
-    for (String key : expectedKeys) {
+    for (String key : expectedKeys.stream().sorted().toList()) {
       int updated = jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'PUBLISHED' "
               + "WHERE object_key = ? AND paper_id = ? AND recognition_task_id = ? "
               + "AND recognition_attempt_id = ? AND owner_id = ? AND page_no = ? "

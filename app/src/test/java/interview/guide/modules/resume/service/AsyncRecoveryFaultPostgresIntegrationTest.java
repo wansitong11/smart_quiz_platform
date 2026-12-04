@@ -4,6 +4,8 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.file.FileHashService;
+import interview.guide.infrastructure.file.FileStorageService;
+import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.modules.resume.mapper.ResumeMapper;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.modules.auth.security.OwnerScope;
@@ -22,12 +24,14 @@ import interview.guide.modules.knowledgebase.service.QuestionGenerationStateServ
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewReportDTO;
 import interview.guide.modules.practice.model.PaperTree;
+import interview.guide.modules.practice.model.PaperNode;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.model.QuestionGenRequestSnapshot;
 import interview.guide.modules.practice.model.RecognitionStatus;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
+import interview.guide.modules.practice.service.SessionAssetReadService;
 import interview.guide.modules.quiz.repository.WrongQuestionAttemptEventRepository;
 import interview.guide.modules.quiz.service.WrongQuestionBookService;
 import interview.guide.modules.resume.model.PageSource;
@@ -44,9 +48,14 @@ import interview.guide.modules.voiceinterview.repository.VoiceEvaluationVersionR
 import interview.guide.modules.voiceinterview.repository.VoiceInterviewSessionRepository;
 import interview.guide.modules.voiceinterview.service.VoiceEvaluationFinishService;
 import java.time.LocalDateTime;
+import java.security.MessageDigest;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -358,6 +367,117 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
     assertThat(knowledgeBases.findById(kb.getId()).orElseThrow().getVectorStatus()).isEqualTo(VectorStatus.PROCESSING);
   }
 
+  @Test
+  @DisplayName("删页重排任一步失败均回滚，成功后历史会话仍能读已删页素材")
+  void deletionRollbackAndHistoricalReadPreserveAssets() {
+    PracticePaperEntity paper = paper();
+    paper.setRecognitionStatus(RecognitionStatus.NEEDS_REVIEW);
+    papers.saveAndFlush(paper);
+    pages.saveAndFlush(page(paper.getId(), 1, PageStatus.READY));
+    PaperPageEntity deleted = pages.saveAndFlush(page(paper.getId(), 2, PageStatus.READY));
+    PaperPageEntity remaining = pages.saveAndFlush(page(paper.getId(), 3, PageStatus.READY));
+    pages.saveAndFlush(page(paper.getId(), 1003, PageStatus.READY));
+    PaperAssetEntity old = figure(paper.getId(), "historical/" + id(), id());
+    old.setPageNo(2);
+    old.setPageId(deleted.getId());
+    assets.saveAndFlush(old);
+    PaperAssetEntity shifted = figure(paper.getId(), "remaining/" + id(), id());
+    shifted.setPageNo(3);
+    shifted.setPageId(remaining.getId());
+    assets.saveAndFlush(shifted);
+    String candidate = "deleted/" + id();
+    candidate(paper.getId(), 2, candidate);
+    JdbcTemplate failing = mock(JdbcTemplate.class, delegatesTo(jdbc));
+    doThrow(fault()).when(failing).update(eq("UPDATE paper_assets SET page_no = -page_no "
+        + "WHERE paper_id = ? AND page_no > ?"), any(Object[].class));
+    var broken = transactional(new PaperPageDeletionService(papers, pages, failing, mock(PaperContentGuard.class)));
+
+    assertThatThrownBy(() -> broken.delete(paper.getId(), 2, 42L)).isInstanceOf(BusinessException.class);
+    assertThat(pages.findByPaperIdOrderByPageNoAsc(paper.getId())).extracting(PaperPageEntity::getPageNo)
+        .containsExactly(1, 2, 3, 1003);
+    assertThat(assets.findById(old.getId()).orElseThrow().getStatus()).isEqualTo("ACTIVE");
+    assertThat(jdbc.queryForObject("SELECT page_no FROM paper_recognition_object_candidates WHERE object_key = ?",
+        Integer.class, candidate)).isEqualTo(2);
+
+    PracticeSessionEntity historical = session();
+    historical.setResume(paper);
+    PaperNode material = new PaperNode("material", PaperNode.TYPE_MATERIAL, 1, 1, true,
+        "材料", null, "正文", new PaperNode.PaperMeta(null, 0, null, List.of(old.getAssetKey()), null, null),
+        null, null, List.of());
+    historical.setPaperJson(new PaperTree(1, PaperNode.paper("root", "历史试卷", null, List.of(material))).toJson(mapper));
+    sessions.saveAndFlush(historical);
+    var healthy = transactional(new PaperPageDeletionService(papers, pages, jdbc, mock(PaperContentGuard.class)));
+    healthy.delete(paper.getId(), 2, 42L);
+    assertThat(pages.findByPaperIdOrderByPageNoAsc(paper.getId())).extracting(PaperPageEntity::getPageNo)
+        .containsExactly(1, 2, 1002);
+    assertThat(assets.findById(old.getId()).orElseThrow().getPageNo()).isNull();
+    assertThat(assets.findById(old.getId()).orElseThrow().getStorageKey()).isEqualTo(old.getStorageKey());
+    assertThat(assets.findById(shifted.getId()).orElseThrow().getPageId()).isEqualTo(remaining.getId());
+    assertThat(assets.findById(shifted.getId()).orElseThrow().getPageNo()).isEqualTo(2);
+    assertThat(jdbc.queryForObject("SELECT state FROM paper_recognition_object_candidates WHERE object_key = ?",
+        String.class, candidate)).isEqualTo("ORPHANED");
+    FileStorageService storage = mock(FileStorageService.class);
+    when(storage.downloadFile(old.getStorageKey())).thenReturn(new byte[] {1, 2});
+    OwnerScope owner = mock(OwnerScope.class);
+    when(owner.currentUserId()).thenReturn(42L);
+    var assetService = new PaperAssetService(assets, storage, null, null, null);
+    var reader = new SessionAssetReadService(sessions, owner, mapper,
+        new PaperAssetAdapter(assetService, pages, null));
+    assertThat(reader.readForCurrentUser(historical.getSessionId(), old.getAssetKey())).isEqualTo(new byte[] {1, 2});
+  }
+
+  @Test
+  @DisplayName("同代并发切片上传后只发布一行，失败竞争者仅留下未引用候选")
+  void concurrentTilePublicationIsIdempotent() throws Exception {
+    PracticePaperEntity paper = paper();
+    PaperPageEntity page = pages.saveAndFlush(page(paper.getId(), 1, PageStatus.READY));
+    PaperAssetEntity parent = figure(paper.getId(), "parent/" + id(), id());
+    parent.setKind("OPTION_ROW");
+    parent.setRole("OPTIONS");
+    parent.setPageId(page.getId());
+    assets.saveAndFlush(parent);
+    jdbc.update("INSERT INTO paper_recognition_object_candidates "
+            + "(object_key,paper_id,recognition_task_id,recognition_attempt_id,owner_id,page_no,"
+            + "page_attempt_id,sha256,content_length,verified,state,created_at) "
+            + "VALUES (?,?,?,?,42,1,?,?,1,TRUE,'PUBLISHED',CURRENT_TIMESTAMP)",
+        parent.getStorageKey(), paper.getId(), id(), id(), parent.getSourceAttemptId(), "a".repeat(64));
+    FileStorageService storage = mock(FileStorageService.class);
+    when(storage.sha256Hex(any())).thenAnswer(invocation -> HexFormat.of().formatHex(
+        MessageDigest.getInstance("SHA-256").digest(invocation.<byte[]>getArgument(0))));
+    when(storage.generateStorageKey(anyString(), anyString(), anyString()))
+        .thenAnswer(invocation -> "tile/" + id() + "-" + invocation.getArgument(2));
+    CountDownLatch uploaded = new CountDownLatch(2);
+    doAnswer(invocation -> {
+      uploaded.countDown();
+      assertThat(uploaded.await(10, TimeUnit.SECONDS)).isTrue();
+      return invocation.getArgument(0);
+    }).when(storage).uploadBytesAtKey(anyString(), any(), anyString(), anyString());
+    var writer = new PaperOptionTileWriteService(assets, papers, storage, jdbc,
+        transactional(new TransactionalExecutor()));
+    String tileKey = parent.getAssetKey() + ":A";
+    try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+      var first = workers.submit(() -> writer.save(paper.getId(), 1, tileKey, parent.getAssetKey(),
+          new byte[] {1}, 0, 0, parent.getSourceAttemptId()));
+      var second = workers.submit(() -> writer.save(paper.getId(), 1, tileKey, parent.getAssetKey(),
+          new byte[] {1}, 0, 0, parent.getSourceAttemptId()));
+      assertThat(first.get(20, TimeUnit.SECONDS).getId()).isEqualTo(second.get(20, TimeUnit.SECONDS).getId());
+    }
+    assertThat(assets.findByPaperIdAndParentKeyAndKindOrderByIdAsc(paper.getId(), parent.getAssetKey(), "OPTION_ITEM"))
+        .hasSize(1);
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM paper_recognition_object_candidates "
+        + "WHERE paper_id = ? AND state = 'UPLOADED'", Long.class, paper.getId())).isEqualTo(1);
+    assertThatThrownBy(() -> writer.save(paper.getId(), 1, tileKey, parent.getAssetKey(),
+        new byte[] {2}, 0, 0, parent.getSourceAttemptId())).isInstanceOf(BusinessException.class);
+  }
+
+  private static void candidate(Long paperId, int pageNo, String objectKey) {
+    jdbc.update("INSERT INTO paper_recognition_object_candidates "
+            + "(object_key,paper_id,recognition_task_id,recognition_attempt_id,owner_id,page_no,"
+            + "page_attempt_id,sha256,content_length,verified,state,created_at) "
+            + "VALUES (?,?,?,?,42,?,?,?,1,TRUE,'UPLOADED',CURRENT_TIMESTAMP)",
+        objectKey, paperId, id(), id(), pageNo, id(), "a".repeat(64));
+  }
+
   private static PracticePaperEntity paper() {
     PracticePaperEntity paper = new PracticePaperEntity();
     paper.setOwnerId(42L);
@@ -390,6 +510,7 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
     page.setPageNo(number);
     page.setSource(PageSource.TEXT);
     page.setStatus(status);
+    page.setUpdatedAt(LocalDateTime.now());
     return page;
   }
 

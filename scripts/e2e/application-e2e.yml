@@ -1,0 +1,130 @@
+# 异步恢复 E2E 专用配置：只连接本次作业独占的 PostgreSQL / Redis / 对象存储。
+# 所有地址、库名、桶名、端口都写死在这里，任何一个写错都会直接连不上而失败，
+# 不会退回到本机默认配置，也不会碰到共享或生产数据。
+#
+# 模型地址指向本地黑洞端口（scripts/e2e/llm_blackhole.py）：
+# 请求会被接受但永不返回，用来制造"真实在途、真实挂起"的任务，
+# 从而可以确定性地在任务执行中 kill -9 掉应用进程。
+server:
+  port: 18080
+
+spring:
+  datasource:
+    url: jdbc:postgresql://localhost:5433/smart_quiz_e2e
+    username: e2e
+    password: e2e
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 4
+      minimum-idle: 1
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: true
+  redis:
+    redisson:
+      config: |
+        singleServerConfig:
+          address: "redis://localhost:6380"
+          database: 3
+
+app:
+  auth:
+    secret: e2e-only-jwt-secret-at-least-32-bytes-long
+    issuer: https://smart-quiz-e2e
+    cookie-secure: false
+    bootstrap-admin-username: admin
+    bootstrap-admin-password: e2e-only-admin-password
+  ai:
+    default-provider: dashscope
+    default-embedding-provider: dashscope
+    security:
+      api-key-encryption-key: e2e-only-provider-api-key-encryption-key
+    # 覆盖 classpath 里全部 Provider 的 base-url：CI 内没有任何一次模型请求
+    # 允许出网，全部指向本地黑洞端口，失败要快、要确定。
+    providers:
+      dashscope:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-model
+        embedding-model: e2e-embedding-model
+        embedding-dimensions: 1024
+        supports-embedding: true
+        supports-vision: false
+      dashscope-vl:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-vl-model
+        supports-embedding: false
+        supports-vision: true
+      dashscope-3.7:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-37-model
+        supports-embedding: false
+        supports-vision: false
+      dashscope-3.7-vl:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-37-vl-model
+        supports-embedding: false
+        supports-vision: true
+      glm-free:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-glm-model
+        supports-embedding: false
+        supports-vision: false
+      glm-vl-free:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-glm-vl-model
+        supports-embedding: false
+        supports-vision: true
+      siliconflow-free:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-sf-model
+        embedding-model: e2e-sf-embedding-model
+        embedding-dimensions: 1024
+        supports-embedding: true
+        supports-vision: false
+      siliconflow:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-sf-model
+        embedding-model: e2e-sf-embedding-model
+        embedding-dimensions: 1024
+        supports-embedding: true
+        supports-vision: false
+      siliconflow-cheap:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-sf-cheap-model
+        embedding-model: e2e-sf-embedding-model
+        embedding-dimensions: 1024
+        supports-embedding: true
+        supports-vision: false
+      siliconflow-vl:
+        base-url: http://127.0.0.1:18999/v1
+        api-key: e2e-only-key
+        model: e2e-sf-vl-model
+        supports-embedding: false
+        supports-vision: true
+  storage:
+    endpoint: http://localhost:9001
+    access-key: e2eaccess
+    secret-key: e2esecret
+    bucket: smart-quiz-e2e
+    region: us-east-1
+    auto-create-bucket: true
+    path-style: true
+# app.async.recovery 刻意不在这里覆盖：
+# 基础配置里这些阈值是带占位符的（APP_ASYNC_RECOVERY_*），
+# 由验收脚本按进程实例分别注入，才能让"在途被杀"成为确定行为。

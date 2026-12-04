@@ -77,6 +77,12 @@ class KnowledgeBasePersistencePgIntegrationTest {
     setSystemProperty("spring.jpa.open-in-view", "false");
     setSystemProperty("spring.flyway.enabled", "false");
     setSystemProperty("spring.ai.vectorstore.pgvector.initialize-schema", "false");
+    // 隔离 RAG CI 没有 Redis/Redisson 服务，且本用例只用 JPA + datasource；排除 Redis 自动配置避免建连。
+    setSystemProperty("spring.autoconfigure.exclude",
+        "org.redisson.spring.starter.RedissonAutoConfigurationV4,"
+            + "org.springframework.boot.autoconfigure.data.redis.RedisAutoConfiguration,"
+            + "org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration,"
+            + "org.springframework.ai.vectorstore.pgvector.autoconfigure.PgVectorStoreAutoConfiguration");
     setSystemProperty("app.ai.providers.dashscope.api-key", "test-only-key");
     setSystemProperty("app.ai.providers.dashscope-vl.api-key", "test-only-key");
     setSystemProperty("app.ai.providers.dashscope-3.7.api-key", "test-only-key");

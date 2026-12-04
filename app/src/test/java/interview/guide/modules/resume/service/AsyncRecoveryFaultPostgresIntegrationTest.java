@@ -508,7 +508,7 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
     String task = id();
     String prefix = "papers/" + paper.getId() + "/pages/" + task + "/";
     List<String> keys = List.of(prefix + "1-active", prefix + "2-orphan", prefix + "3-page",
-        prefix + "4-failed-candidate", prefix + "5-unknown");
+        prefix + "4-failed-candidate", prefix + "5-unknown", prefix + "6-input-candidate");
     PaperAssetEntity active = figure(paper.getId(), keys.get(0), id());
     assets.saveAndFlush(active);
     PaperAssetEntity orphan = figure(paper.getId(), keys.get(1), id());
@@ -520,6 +520,10 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
     pages.saveAndFlush(page);
     candidate(paper.getId(), 1, keys.get(3));
     jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'FAILED' WHERE object_key = ?", keys.get(3));
+    jdbc.update("INSERT INTO paper_input_object_candidates "
+        + "(object_key, paper_id, input_task_id, attempt_id, sha256, content_length, verified, created_at) "
+        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", keys.get(5), paper.getId(), task, id(), "a".repeat(64),
+        1L, false, LocalDateTime.now());
     try (var client = S3Client.builder().endpointOverride(URI.create(System.getenv("APP_STORAGE_ENDPOINT")))
         .region(Region.US_EAST_1).forcePathStyle(true)
         .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(
@@ -548,7 +552,7 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
       });
       assertThat(last.truncated()).isFalse();
       assertThat(last.dryRun()).isTrue();
-      assertThat(storage.listObjects(prefix, null, 100).objects()).hasSize(5);
+      assertThat(storage.listObjects(prefix, null, 100).objects()).hasSize(6);
     }
   }
 

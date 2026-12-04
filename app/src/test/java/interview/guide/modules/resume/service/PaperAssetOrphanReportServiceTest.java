@@ -39,12 +39,13 @@ class PaperAssetOrphanReportServiceTest {
     var orphan = object(prefix + "orphan");
     var page = object(prefix + "page");
     var failedCandidate = object(prefix + "failed-candidate");
+    var inputCandidate = object(prefix + "input-candidate");
     var unknown = object(prefix + "unknown");
     var outside = object("papers/2/pages/task/outside");
     when(storage.listObjects(prefix, "cursor", 73)).thenReturn(new FileStorageService.StorageObjectPage(
-        List.of(active, orphan, page, failedCandidate, unknown, outside), "next-cursor", true));
+        List.of(active, orphan, page, failedCandidate, inputCandidate, unknown, outside), "next-cursor", true));
     when(jdbc.queryForList(anyString(), eq(String.class), any(Object[].class)))
-        .thenReturn(List.of(active.key(), orphan.key(), page.key(), failedCandidate.key()));
+        .thenReturn(List.of(active.key(), orphan.key(), page.key(), failedCandidate.key(), inputCandidate.key()));
 
     var report = service.reportUnregistered(1L, "task", "cursor", 73);
 

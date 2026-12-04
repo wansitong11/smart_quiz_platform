@@ -42,8 +42,10 @@ public class PaperAssetOrphanReportService {
       String query = "SELECT storage_key AS object_key FROM paper_assets WHERE storage_key IN (" + placeholders
           + ") UNION SELECT image_key AS object_key FROM paper_pages WHERE image_key IN (" + placeholders
           + ") UNION SELECT object_key FROM paper_recognition_object_candidates WHERE object_key IN ("
+          + placeholders + ") UNION SELECT object_key FROM paper_input_object_candidates WHERE object_key IN ("
           + placeholders + ")";
       List<Object> parameters = new ArrayList<>();
+      parameters.addAll(keys);
       parameters.addAll(keys);
       parameters.addAll(keys);
       parameters.addAll(keys);

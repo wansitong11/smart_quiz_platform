@@ -73,6 +73,11 @@ class PaperPageRecognitionProcessorTest {
     when(resumeRepository.findByIdForUpdate(anyLong())).thenReturn(Optional.of(paper));
     when(pageRepository.existsByPaperIdAndPageNoAndStatusAndRecognitionAttemptId(
         anyLong(), anyInt(), any(), anyString())).thenReturn(true);
+    when(pageRepository.findByPaperIdAndPageNo(anyLong(), anyInt())).thenAnswer(invocation -> {
+      PaperPageEntity stored = page(invocation.getArgument(1));
+      stored.setId(((Integer) invocation.getArgument(1)).longValue());
+      return Optional.of(stored);
+    });
     pagePublisher = new PaperRecognitionPagePublishService(resumeRepository, pageRepository,
         mock(PaperAssetRepository.class), mock(JdbcTemplate.class), mock(PaperContentGuard.class),
         new ObjectMapper());

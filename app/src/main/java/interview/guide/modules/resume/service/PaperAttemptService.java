@@ -112,6 +112,14 @@ public class PaperAttemptService {
                 interviewSessionService.getSession(outcome.session().getSessionId()),
                 paper.getContentRevision(), paper.getAnalysisTaskId());
         }
+        // 当前切题任务（analysis_task_id 非空）的无答案草稿仍按原逻辑复用：核对通过后
+        // findResumableSession(..., false) 命中同版本 CREATED 草稿，避免误进结构构建新建会话。
+        resumable = findResumableSession(sessions, paper, answered, false);
+        if (resumable != null) {
+            interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
+            return new AttemptPlan(interviewSessionService.getSession(resumable.getSessionId()),
+                paper.getContentRevision(), paper.getAnalysisTaskId());
+        }
         return new AttemptPlan(null, paper.getContentRevision(), paper.getAnalysisTaskId());
     }
 
@@ -298,8 +306,9 @@ public class PaperAttemptService {
             throw new BusinessException(ErrorCode.BAD_REQUEST, reason);
         }
         // 会话冻结版本与当前卷不一致时：不复用、不新建，提示版本已变更。
-        // 核对内部已要求版本一致，这里再挡一道，覆盖核对与开始之间内容被更新的窗口。
-        if (!Objects.equals(outcome.paperContentRevision(), paper.getContentRevision())) {
+        // 仅历史试卷（legacy）在此兜底：核对与开始之间内容被更新时明确提示版本已变更，
+        // 覆盖 legacy 会话冻结旧版本的窗口；当前任务由 review 与后续 expectedRevision 校验负责。
+        if (legacy && !Objects.equals(outcome.paperContentRevision(), paper.getContentRevision())) {
             throw new BusinessException(ErrorCode.PAPER_CONTENT_CHANGED, "该历史试卷版本已变更");
         }
         return outcome;

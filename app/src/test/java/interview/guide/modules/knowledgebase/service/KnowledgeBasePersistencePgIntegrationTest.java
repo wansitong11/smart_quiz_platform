@@ -222,7 +222,8 @@ class KnowledgeBasePersistencePgIntegrationTest {
       VectorRepository worker2Vectors = mock(VectorRepository.class, delegatesTo(realVectors));
       doAnswer(invocation -> {
         worker2CleanupCalls.incrementAndGet();
-        return invocation.callRealMethod();
+        return realVectors.deleteOrphanTempVectors(
+            invocation.getArgument(0), invocation.getArgument(1));
       }).when(worker2Vectors).deleteOrphanTempVectors(anyLong(), anyString());
 
       var worker1Service = transactional(new KnowledgeBasePersistenceService(

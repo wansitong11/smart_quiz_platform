@@ -122,6 +122,9 @@ public class PracticeSessionEntity {
     @Column(name = "evaluate_task_id", length = 36)
     private String evaluateTaskId;
 
+    @Column(name = "evaluate_task_owner_id")
+    private Long evaluateTaskOwnerId;
+
     @Column(name = "evaluate_execution_count", nullable = false)
     private int evaluateExecutionCount;
 

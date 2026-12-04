@@ -91,6 +91,7 @@ public class EvaluationSubmissionService {
     }
     String taskId = UUID.randomUUID().toString();
     session.setEvaluateTaskId(taskId);
+    session.setEvaluateTaskOwnerId(session.getOwnerId());
     session.setEvaluateStatus(AsyncTaskStatus.PENDING);
     session.setEvaluateError(null);
     sessions.save(session);

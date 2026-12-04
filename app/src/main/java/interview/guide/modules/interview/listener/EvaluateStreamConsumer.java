@@ -16,6 +16,7 @@ import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.repository.InterviewSessionRepository;
 import interview.guide.modules.interview.service.AnswerEvaluationService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
+import interview.guide.modules.practice.service.EvaluationAssetReadService.EvaluationAccess;
 import interview.guide.modules.interview.service.InterviewEvaluationFinishService;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import lombok.extern.slf4j.Slf4j;
@@ -168,7 +169,8 @@ public class EvaluateStreamConsumer extends AbstractStreamConsumer<EvaluateStrea
         ChatClient chatClient = llmProviderRegistry.getChatClientOrDefault(provider);
 
         String resumeText = session.getResume() != null ? session.getResume().getResumeText() : "";
-        InterviewReportDTO report = evaluationService.evaluateInterview(chatClient, sessionId, resumeText, questions);
+        InterviewReportDTO report = evaluationService.evaluateInterview(chatClient, sessionId, resumeText, questions,
+            new EvaluationAccess(sessionId, payload.taskId(), payload.attemptId()));
         heartbeat(payload);
         finishService.finish(sessionId, payload.attemptId(), report);
     }

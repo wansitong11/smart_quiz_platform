@@ -37,9 +37,11 @@ class EvaluationSubmissionServiceTest {
   @DisplayName("评分任务与待投递记录使用相同逻辑标识")
   void preparesTaskAndOutbox() {
     PracticeSessionEntity session = new PracticeSessionEntity();
+    session.setOwnerId(42L);
     when(sessions.findBySessionIdForUpdate("session")).thenReturn(Optional.of(session));
     service.prepare("session");
     assertThat(session.getEvaluateTaskId()).isNotBlank();
+    assertThat(session.getEvaluateTaskOwnerId()).isEqualTo(42L);
     assertThat(session.getEvaluateStatus()).isEqualTo(AsyncTaskStatus.PENDING);
     verify(jdbc).update(anyString(), org.mockito.ArgumentMatchers.eq("session"),
         org.mockito.ArgumentMatchers.eq(session.getEvaluateTaskId()), any());

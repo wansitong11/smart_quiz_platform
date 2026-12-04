@@ -17,6 +17,7 @@ import interview.guide.modules.practice.model.PracticeSessionEntity;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.InterviewSessionService;
 import interview.guide.modules.practice.model.PracticePaperEntity;
+import interview.guide.modules.resume.model.AnalysisAvailability;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -85,9 +86,14 @@ class PaperAttemptServiceTest {
         interviewSessionService, structureService, resumeUploadService, redisService,
         paperContentGuard, aiCostControl, ownerScope, extractionAvailability);
     lenient().when(ownerScope.currentUserId()).thenReturn(42L);
-    lenient().when(extractionAvailability.current(any(), any(), any())).thenAnswer(invocation -> {
+    lenient().when(extractionAvailability.review(any(), any(), any())).thenAnswer(invocation -> {
       List<PracticeSessionEntity> sessions = invocation.getArgument(1);
-      return sessions.stream().findFirst();
+      PracticeSessionEntity session = sessions.stream().findFirst().orElse(null);
+      return new PaperExtractionAvailability.ReviewOutcome(
+          session == null
+              ? AnalysisAvailability.MANUAL_REVIEW_REQUIRED
+              : AnalysisAvailability.AVAILABLE,
+          null, session);
     });
     when(redisService.executeWithLock(anyString(), anyLong(), any(), any()))
         .thenAnswer(invocation -> {

@@ -8,6 +8,7 @@ import interview.guide.modules.resume.mapper.ResumeMapper;
 import interview.guide.modules.practice.model.InterviewHistoryItemDTO;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.resume.model.PaperAnalysisEntity;
+import interview.guide.modules.resume.model.AnalysisAvailability;
 import interview.guide.modules.resume.model.ResumeDetailDTO;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
@@ -100,8 +101,13 @@ public class ResumeHistoryService {
 
         List<PracticeSessionEntity> sessions = interviewPersistenceService.findByResumeId(id);
         List<InterviewHistoryItemDTO> interviewHistory = resumeMapper.toInterviewHistoryList(sessions);
-        String currentSessionId = extractionAvailability.current(resume, sessions, analyses)
-            .map(PracticeSessionEntity::getSessionId).orElse(null);
+        // 可用性核对：当前任务命中 → AVAILABLE；历史已完成试卷（analysis_task_id 为空）核对通过 →
+        // LEGACY_UNVERIFIED（复用原会话作答并看摘要，不回填任务身份、不自动重切）；其余 →
+        // MANUAL_REVIEW_REQUIRED（人工核对提示）。
+        PaperExtractionAvailability.ReviewOutcome availability =
+            extractionAvailability.review(resume, sessions, analyses);
+        String currentSessionId = availability.session() == null
+            ? null : availability.session().getSessionId();
         Long viewerId = ownerScope.currentUserId();
         Set<String> answered = interviewPersistenceService.findPaperSessionIdsWithAnswers(id);
         boolean ownsPaper = viewerId != null && Objects.equals(viewerId, resume.getOwnerId());
@@ -121,6 +127,14 @@ public class ResumeHistoryService {
             && (resume.getRecognitionStatus() == RecognitionStatus.NONE
                 || resume.getRecognitionStatus() == RecognitionStatus.READY);
         boolean canStart = ownsPaper && !outdatedActive && (resumable || canCreate);
+        // 可用性结论只在试卷已切完时给出；未完成（还在切题/失败）保持 null，不提前下人工核对结论。
+        AnalysisAvailability analysisAvailability = resume.getAnalysisStatus() == AsyncTaskStatus.COMPLETED
+            ? availability.availability() : null;
+        // 人工核对原因只对历史已完成试卷透出固定提示；当前任务结果不完整沿用前端原文案，不在 DTO 里造新原因。
+        String manualReviewReason = analysisAvailability == AnalysisAvailability.MANUAL_REVIEW_REQUIRED
+            && resume.getAnalysisTaskId() == null
+            ? PaperExtractionAvailability.LEGACY_MANUAL_REVIEW_MESSAGE
+            : null;
 
         return new ResumeDetailDTO(
             resume.getId(),
@@ -140,6 +154,8 @@ public class ResumeHistoryService {
             resume.getPageCount(),
             currentSessionId,
             canStart,
+            analysisAvailability,
+            manualReviewReason,
             analysisHistory,
             interviewHistory
         );

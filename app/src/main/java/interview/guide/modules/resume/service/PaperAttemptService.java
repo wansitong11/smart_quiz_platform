@@ -190,7 +190,6 @@ public class PaperAttemptService {
         List<InterviewQuestionDTO> questions = paperTree.flattenQuestions().stream()
             .map(InterviewQuestionDTO::withoutAnswer)
             .toList();
-
         InterviewSessionDTO session = interviewSessionService.createSessionFromQuestions(
             questions,
             paperTree.withQuestions(questions),
@@ -258,9 +257,15 @@ public class PaperAttemptService {
         if (sessions.isEmpty()) {
             throw new BusinessException(ErrorCode.PAPER_NO_QUESTION_FOUND, "该材料还没有切题结果，请先完成切题");
         }
-        return extractionAvailability.current(paper, sessions,
-                resumePersistenceService.findAnalysesByResumeId(paper.getId()))
-            .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST, "当前切题结果不完整，请人工核对"));
+        PaperExtractionAvailability.ReviewOutcome outcome = extractionAvailability.review(
+            paper, sessions, resumePersistenceService.findAnalysesByResumeId(paper.getId()));
+        if (outcome.session() == null) {
+            // 历史已完成试卷核对不通过时提示人工核对且不自动重跑；当前任务结果不完整时沿用原文案。
+            String reason = outcome.manualReviewReason() != null
+                ? outcome.manualReviewReason() : "当前切题结果不完整，请人工核对";
+            throw new BusinessException(ErrorCode.BAD_REQUEST, reason);
+        }
+        return outcome.session();
     }
 
     private List<PracticeSessionEntity> paperSessions(Long paperId) {

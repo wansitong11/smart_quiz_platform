@@ -5,6 +5,7 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.file.FileHashService;
 import interview.guide.infrastructure.file.FileStorageService;
+import interview.guide.infrastructure.file.ContentTypeDetectionService;
 import interview.guide.common.transaction.TransactionalExecutor;
 import interview.guide.common.config.StorageConfigProperties;
 import interview.guide.modules.resume.mapper.ResumeMapper;
@@ -38,6 +39,8 @@ import interview.guide.modules.quiz.service.WrongQuestionBookService;
 import interview.guide.modules.resume.model.PageSource;
 import interview.guide.modules.resume.model.PageStatus;
 import interview.guide.modules.resume.model.PaperAssetEntity;
+import interview.guide.modules.resume.model.AnalysisAvailability;
+import interview.guide.modules.resume.model.PaperAnalysisEntity;
 import interview.guide.modules.resume.model.PaperPageEntity;
 import interview.guide.modules.resume.repository.PaperAssetRepository;
 import interview.guide.modules.resume.repository.PaperPageRepository;
@@ -434,6 +437,204 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE id = ?::uuid",
         Long.class, otherVector)).isEqualTo(1L);
     assertThat(knowledgeBases.findById(kb.getId()).orElseThrow().getVectorStatus()).isEqualTo(VectorStatus.COMPLETED);
+  }
+
+  @Test
+  @DisplayName("H3 旧 worker 登记后停顿，新 worker 领取并写临时向量，旧 worker 恢复不误删")
+  void staleWorkerResumeDoesNotDeleteNewWorkerTempVectors() {
+    KnowledgeBaseEntity kb = knowledgeBase();
+    String oldAttempt = id();
+    String oldJob = id();
+    String newAttempt = id();
+    String newJob = id();
+    kb.setVectorStatus(VectorStatus.PROCESSING);
+    kb.setVectorAttemptId(oldAttempt);
+    knowledgeBases.saveAndFlush(kb);
+    String orphanVector = id();
+    String newWorkerVector = id();
+    // 被强杀的旧任务遗留的孤儿临时向量：新 worker 登记时在同一行锁事务内清掉
+    jdbc.update("INSERT INTO vector_store (id,content,metadata) VALUES (?::uuid,'orphan',?::json)",
+        orphanVector, mapper.writeValueAsString(Map.of("kb_id", "pending:" + kb.getId() + ":old-job",
+            "kb_target_id", kb.getId().toString(), "kb_vector_job_id", "old-job")));
+    var service = transactional(new KnowledgeBasePersistenceService(knowledgeBases,
+        new VectorRepository(jdbc), null, mock(OwnerScope.class), null));
+
+    // 旧 worker 完成登记（行锁 + 代次校验 + 接管前清理都在这一事务内），然后停顿
+    service.registerVectorJob(kb.getId(), oldAttempt, oldJob);
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store", Long.class)).isZero();
+
+    // 停顿期间执行权被收回：重新向量化把状态改回 PENDING 并清空 attempt，新 worker 领取新代次
+    kb.setVectorStatus(VectorStatus.PENDING);
+    kb.setVectorAttemptId(null);
+    knowledgeBases.saveAndFlush(kb);
+    assertThat(knowledgeBases.tryMarkVectorProcessing(kb.getId(), newAttempt, LocalDateTime.now())).isEqualTo(1);
+    service.registerVectorJob(kb.getId(), newAttempt, newJob);
+    jdbc.update("INSERT INTO vector_store (id,content,metadata) VALUES (?::uuid,'new',?::json)",
+        newWorkerVector, mapper.writeValueAsString(Map.of("kb_id", "pending:" + kb.getId() + ":" + newJob,
+            "kb_target_id", kb.getId().toString(), "kb_vector_job_id", newJob)));
+
+    // 滞后的旧 worker 恢复：行锁内验权失败，直接拒绝，绝不触碰向量表
+    assertThatThrownBy(() -> service.registerVectorJob(kb.getId(), oldAttempt, oldJob))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("执行权已失效");
+    assertThat(jdbc.queryForObject("SELECT content FROM vector_store", String.class)).isEqualTo("new");
+    assertThat(jdbc.queryForObject("SELECT metadata->>'kb_vector_job_id' FROM vector_store",
+        String.class)).isEqualTo(newJob);
+  }
+
+  @Test
+  @DisplayName("legacy 已完成试卷核对通过：不重跑、不新建会话、恢复计数与会话素材不变")
+  void legacyCompletedPaperReusesVerifiedArtifactsWithoutRerun() {
+    LegacyPaper legacy = legacyPaper();
+    var availability = new PaperExtractionAvailability(mapper);
+
+    PaperExtractionAvailability.ReviewOutcome outcome = availability.review(
+        legacy.paper(), List.of(legacy.session()), List.of(legacy.analysis()));
+
+    assertThat(outcome.availability())
+        .isEqualTo(AnalysisAvailability.LEGACY_UNVERIFIED);
+    assertThat(outcome.manualReviewReason()).isNull();
+    assertThat(outcome.session()).isSameAs(legacy.session());
+    // 核对是只读的：不回填任何任务身份、不新建会话、不动恢复计数、不动会话页素材
+    PracticePaperEntity after = papers.findById(legacy.paper().getId()).orElseThrow();
+    assertThat(after.getAnalysisTaskId()).isNull();
+    assertThat(after.getAnalysisRecoveryCount()).isZero();
+    assertThat(after.getContentRevision()).isEqualTo(legacy.paper().getContentRevision());
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM practice_sessions WHERE resume_id = ?",
+        Long.class, legacy.paper().getId())).isEqualTo(1L);
+    assertThat(jdbc.queryForObject("SELECT analysis_task_id FROM practice_sessions WHERE session_id = ?",
+        String.class, legacy.session().getSessionId())).isNull();
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM paper_analyses WHERE resume_id = ?",
+        Long.class, legacy.paper().getId())).isEqualTo(1L);
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM paper_assets WHERE paper_id = ?",
+        Long.class, legacy.paper().getId())).isEqualTo(1L);
+    assertThat(jdbc.queryForObject("SELECT storage_key FROM paper_assets WHERE paper_id = ?",
+        String.class, legacy.paper().getId())).isEqualTo(legacy.asset().getStorageKey());
+  }
+
+  @Test
+  @DisplayName("legacy 五种不符情况都要人工核对且不写库")
+  void legacyCompletedPaperFiveMismatchesRequireManualReview() {
+    var analyses = context.getBean(ResumeAnalysisRepository.class);
+    var availability = new PaperExtractionAvailability(mapper);
+    String expected = PaperExtractionAvailability.LEGACY_MANUAL_REVIEW_MESSAGE;
+
+    // 反例 1：零个会话
+    LegacyPaper zero = legacyPaper();
+    assertThat(availability.review(zero.paper(), List.of(), List.of(zero.analysis())).availability())
+        .isEqualTo(AnalysisAvailability.MANUAL_REVIEW_REQUIRED);
+    assertThat(availability.review(zero.paper(), List.of(), List.of(zero.analysis())).manualReviewReason())
+        .isEqualTo(expected);
+
+    // 反例 2：两个无任务会话
+    LegacyPaper two = legacyPaper();
+    PracticeSessionEntity extra = new PracticeSessionEntity();
+    extra.setSessionId(id());
+    extra.setResume(two.paper());
+    extra.setResumeId(two.paper().getId());
+    extra.setOwnerId(42L);
+    extra.setSourceType("PAPER");
+    extra.setPaperContentRevision(two.paper().getContentRevision());
+    extra.setTotalQuestions(1);
+    extra.setPaperJson(two.session().getPaperJson());
+    sessions.saveAndFlush(extra);
+    assertThat(availability.review(two.paper(), List.of(two.session(), extra), List.of(two.analysis()))
+        .availability())
+        .isEqualTo(AnalysisAvailability.MANUAL_REVIEW_REQUIRED);
+
+    // 反例 3：摘要为空
+    LegacyPaper noSummary = legacyPaper();
+    noSummary.analysis().setSummary(null);
+    assertThat(availability.review(noSummary.paper(), List.of(noSummary.session()),
+        List.of(noSummary.analysis())).availability())
+        .isEqualTo(AnalysisAvailability.MANUAL_REVIEW_REQUIRED);
+
+    // 反例 4：摘要题数与会话不符
+    LegacyPaper countMismatch = legacyPaper();
+    countMismatch.analysis().setQuestionCount(2);
+    assertThat(availability.review(countMismatch.paper(), List.of(countMismatch.session()),
+        List.of(countMismatch.analysis())).availability())
+        .isEqualTo(AnalysisAvailability.MANUAL_REVIEW_REQUIRED);
+
+    // 反例 5：题目树题数与会话不符
+    LegacyPaper jsonMismatch = legacyPaper();
+    jsonMismatch.session().setPaperJson(PaperTree.fromFlatQuestions(List.of(
+        question(), question()), "试卷").toJson(mapper));
+    assertThat(availability.review(jsonMismatch.paper(), List.of(jsonMismatch.session()),
+        List.of(jsonMismatch.analysis())).availability())
+        .isEqualTo(AnalysisAvailability.MANUAL_REVIEW_REQUIRED);
+
+    // 人工核对不写库：所有 legacy 试卷仍未回填任务身份，恢复计数仍为零
+    for (LegacyPaper legacy : List.of(zero, two, noSummary, countMismatch, jsonMismatch)) {
+      PracticePaperEntity after = papers.findById(legacy.paper().getId()).orElseThrow();
+      assertThat(after.getAnalysisTaskId()).isNull();
+      assertThat(after.getAnalysisRecoveryCount()).isZero();
+    }
+  }
+
+  @Test
+  @DisplayName("历史扫描卷两种重试均拒绝且不写库")
+  void legacyScannedPaperRetriesRejectedWithoutWrites() {
+    PracticePaperEntity paper = paper();
+    paper.setRecognitionStatus(RecognitionStatus.READY);
+    papers.saveAndFlush(paper);
+    pages.saveAndFlush(page(paper.getId(), 1, PageStatus.FAILED));
+    OwnerScope owner = mock(OwnerScope.class);
+    when(owner.currentUserId()).thenReturn(42L);
+    var service = new PaperRecognitionService(owner, papers, pages, null,
+        mock(FileHashService.class), new ContentTypeDetectionService(), null,
+        new PageImageNormalizer(), new PaperTableRegionDetector(), new PaperFigureCropResolver(),
+        new PaperVisualBlockResolver(), new PaperMissingStemAssetResolver(),
+        new PaperLayoutAssetResolver(), new PageRecognitionValidator(), new PageTextMerger(),
+        List.of(), null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+        null, null, new PaperUploadProperties(), mapper);
+
+    assertThatThrownBy(() -> service.retryPage(paper.getId(), 1, false))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("历史识别任务需要人工核对");
+    assertThatThrownBy(() -> service.retryRecognition(paper.getId(), true))
+        .isInstanceOf(BusinessException.class)
+        .hasMessageContaining("历史识别任务需要人工核对");
+
+    PracticePaperEntity after = papers.findById(paper.getId()).orElseThrow();
+    assertThat(after.getRecognitionStatus()).isEqualTo(RecognitionStatus.READY);
+    assertThat(after.getRecognitionTaskId()).isNull();
+    assertThat(after.getRecognitionRecoveryCount()).isZero();
+    assertThat(pages.findByPaperIdOrderByPageNoAsc(paper.getId()).getFirst().getStatus())
+        .isEqualTo(PageStatus.FAILED);
+  }
+
+  private record LegacyPaper(PracticePaperEntity paper, PracticeSessionEntity session,
+      PaperAnalysisEntity analysis, PaperAssetEntity asset) {
+  }
+
+  private LegacyPaper legacyPaper() {
+    PracticePaperEntity paper = paper();
+    paper.setAnalysisStatus(AsyncTaskStatus.COMPLETED);
+    paper.setAnalysisRecoveryCount(0);
+    paper.setContentRevision(3L);
+    papers.saveAndFlush(paper);
+    PracticeSessionEntity session = new PracticeSessionEntity();
+    session.setSessionId(id());
+    // resume_id 是只读映射列：通过 resume 关联落库，再重新加载一次让 getResumeId() 有值
+    session.setResume(paper);
+    session.setOwnerId(42L);
+    session.setSourceType("PAPER");
+    session.setPaperContentRevision(3L);
+    session.setTotalQuestions(1);
+    session.setPaperJson(PaperTree.fromFlatQuestions(List.of(question()), "试卷").toJson(mapper));
+    session = sessions.saveAndFlush(session);
+    session = sessions.findBySessionId(session.getSessionId()).orElseThrow();
+    PaperAnalysisEntity analysis = new PaperAnalysisEntity();
+    analysis.setResume(paper);
+    analysis.setPracticeSessionId(session.getSessionId());
+    analysis.setQuestionCount(1);
+    analysis.setSummary("完整摘要");
+    context.getBean(ResumeAnalysisRepository.class).saveAndFlush(analysis);
+    PaperAssetEntity asset = figure(paper.getId(), "legacy/" + id(), id());
+    asset.setPageNo(1);
+    assets.saveAndFlush(asset);
+    return new LegacyPaper(paper, session, analysis, asset);
   }
 
   @Test

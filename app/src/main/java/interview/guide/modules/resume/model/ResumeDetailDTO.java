@@ -29,6 +29,8 @@ public record ResumeDetailDTO(
     Integer pageCount,
     String currentAnalysisSessionId,
     boolean canStartPractice,
+    AnalysisAvailability analysisAvailability,
+    String manualReviewReason,
     List<AnalysisHistoryDTO> analyses,
     List<InterviewHistoryItemDTO> interviews
 ) {

@@ -11,13 +11,16 @@ import interview.guide.modules.resume.repository.PaperPageRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
 
 @Service
 @RequiredArgsConstructor
@@ -27,6 +30,7 @@ public class PaperRecognitionPagePublishService {
   private final PaperAssetRepository assets;
   private final JdbcTemplate jdbc;
   private final PaperContentGuard contentGuard;
+  private final ObjectMapper objectMapper;
 
   @Transactional(rollbackFor = Exception.class)
   public boolean claim(Long paperId, int pageNo, RecognitionExecution execution, String pageAttemptId) {
@@ -179,6 +183,34 @@ public class PaperRecognitionPagePublishService {
         throw new BusinessException(ErrorCode.BAD_REQUEST, "识别素材发布状态已变化");
       }
     }
+    List<PaperAssetEntity> existing = assets.findByPaperIdOrderByIdAsc(paperId).stream()
+        .filter(asset -> Objects.equals(asset.getPageId(), page.getId()))
+        .filter(asset -> "ACTIVE".equals(asset.getStatus()))
+        .filter(asset -> asset.getSlotSnapshotJson() != null && asset.getSlotKey() != null)
+        .toList();
+    Map<String, Long> newCounts = prepared.stream()
+        .filter(asset -> !"OPTION_ITEM".equals(asset.getKind()))
+        .collect(Collectors.groupingBy(asset -> PaperAssetSlotSnapshot.of(asset, objectMapper),
+            Collectors.counting()));
+    for (PaperAssetEntity asset : prepared) {
+      if ("OPTION_ITEM".equals(asset.getKind())) {
+        continue;
+      }
+      String snapshot = PaperAssetSlotSnapshot.of(asset, objectMapper);
+      List<PaperAssetEntity> matches = existing.stream()
+          .filter(old -> snapshot.equals(old.getSlotSnapshotJson())).toList();
+      asset.setSlotSnapshotJson(snapshot);
+      if (matches.size() == 1 && newCounts.get(snapshot) == 1) {
+        PaperAssetEntity old = matches.getFirst();
+        asset.setSlotKey(old.getSlotKey());
+        old.setStatus("ORPHANED");
+        old.setOrphanReason("SUPERSEDED");
+      } else {
+        asset.setSlotKey(UUID.randomUUID().toString());
+        asset.setSlotUnmatched(true);
+      }
+    }
+    assets.saveAll(existing);
     assets.saveAll(prepared);
     for (String key : expectedKeys.stream().sorted().toList()) {
       int updated = jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'PUBLISHED' "

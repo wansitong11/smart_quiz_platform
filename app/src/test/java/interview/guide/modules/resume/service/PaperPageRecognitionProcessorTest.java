@@ -74,7 +74,8 @@ class PaperPageRecognitionProcessorTest {
     when(pageRepository.existsByPaperIdAndPageNoAndStatusAndRecognitionAttemptId(
         anyLong(), anyInt(), any(), anyString())).thenReturn(true);
     pagePublisher = new PaperRecognitionPagePublishService(resumeRepository, pageRepository,
-        mock(PaperAssetRepository.class), mock(JdbcTemplate.class), mock(PaperContentGuard.class));
+        mock(PaperAssetRepository.class), mock(JdbcTemplate.class), mock(PaperContentGuard.class),
+        new ObjectMapper());
     executors = new ArrayList<>();
     when(pageRepository.claimPage(anyLong(), anyInt(), anyString(), any()))
         .thenReturn(1);

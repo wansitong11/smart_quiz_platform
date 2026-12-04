@@ -31,6 +31,10 @@ export interface TextSessionMeta {
 }
 
 export const interviewApi = {
+  async fetchSessionAsset(sessionId: string, assetKey: string): Promise<Blob> {
+    return request.download(`/api/interview/sessions/${encodeURIComponent(sessionId)}/assets/${encodeURIComponent(assetKey)}`);
+  },
+
   async getPaperDraft(sessionId: string): Promise<PaperDraftSnapshot> {
     return request.get<PaperDraftSnapshot>(`/api/interview/sessions/${sessionId}/answers/draft`);
   },

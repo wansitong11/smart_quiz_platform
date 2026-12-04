@@ -6,6 +6,7 @@ import { PaperAnalysisReadyPanel } from '../components/paper-analysis/PaperAnaly
 import { PaperAnalysisReportPanel } from '../components/paper-analysis/PaperAnalysisReportPanel';
 import { PaperAnalysisStageCard } from '../components/paper-analysis/PaperAnalysisStageCard';
 import { ROUTES } from '../constants/routes';
+import { SessionAssetContext } from '../context/SessionAssetContext';
 import { usePaperAnalysis } from '../hooks/usePaperAnalysis';
 import UploadPage from './UploadPage';
 
@@ -20,6 +21,7 @@ export default function PaperAnalysisPage() {
   const navigate = useNavigate();
   const {
     stage,
+    sessionId,
     paperId,
     paperDetail,
     sessionPaperId,
@@ -145,21 +147,23 @@ export default function PaperAnalysisPage() {
       )}
 
       {stage === 'practice' && (
-        <PaperAnalysisPracticePanel
-          questions={questions}
-          paperTree={paperTree}
-          answers={answers}
-          answeredCount={answeredCount}
-          totalFullScore={totalFullScore}
-          paperId={paperId ?? sessionPaperId ?? undefined}
-          submitting={submitting || savingDraft || !!draftConflict}
-          questionRefs={questionRefs}
-          onAnswerChange={(index, value) =>
-            setAnswers(previous => ({ ...previous, [index]: value }))
-          }
-          onScrollTo={scrollToQuestion}
-          onSubmit={handleSubmit}
-        />
+        <SessionAssetContext.Provider value={sessionId ?? undefined}>
+          <PaperAnalysisPracticePanel
+            questions={questions}
+            paperTree={paperTree}
+            answers={answers}
+            answeredCount={answeredCount}
+            totalFullScore={totalFullScore}
+            paperId={paperId ?? sessionPaperId ?? undefined}
+            submitting={submitting || savingDraft || !!draftConflict}
+            questionRefs={questionRefs}
+            onAnswerChange={(index, value) =>
+              setAnswers(previous => ({ ...previous, [index]: value }))
+            }
+            onScrollTo={scrollToQuestion}
+            onSubmit={handleSubmit}
+          />
+        </SessionAssetContext.Provider>
       )}
 
       {stage === 'grading' && (

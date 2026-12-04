@@ -12,6 +12,7 @@ import QuestionAnswerInput, {
 } from '../components/QuestionAnswerInput';
 import PaperTreeView from '../components/PaperTreeView';
 import InterviewDetailPanel from '../components/InterviewDetailPanel';
+import { SessionAssetContext } from '../context/SessionAssetContext';
 import type {
   BatchSubmitAnswerItem,
   InterviewQuestion,
@@ -186,6 +187,7 @@ function QuizAttempt({
         ))}
       </div>
 
+      <SessionAssetContext.Provider value={sessionId}>
       {session?.paperTree ? (
         <PaperTreeView
           tree={session.paperTree}
@@ -231,6 +233,7 @@ function QuizAttempt({
         ))
       )}
 
+      </SessionAssetContext.Provider>
       {error && (
         <div className="mt-4 px-4 py-3 rounded-xl bg-rose-50 dark:bg-rose-900/30 text-rose-600 dark:text-rose-300 text-sm">
           {error}

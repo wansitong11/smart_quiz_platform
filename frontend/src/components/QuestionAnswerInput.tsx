@@ -1,8 +1,10 @@
 import type { InterviewQuestion } from '../types/interview';
-import { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import MarkupText from './MarkupText';
 import { paperRecognitionApi } from '../api/paperRecognition';
+import { interviewApi } from '../api/interview';
+import { SessionAssetContext } from '../context/SessionAssetContext';
 
 /** 结构化作答：选择题记录选中的选项 key，填空与主观题记录文本 */
 export interface AnswerValue {
@@ -223,13 +225,17 @@ function ImageOptionCard({
   onSelect: () => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
+  const sessionId = useContext(SessionAssetContext);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
+    setUrl(null);
+    setFailed(false);
     if (!assetId) return;
     let cancelled = false;
     let objectUrl: string | null = null;
-    paperRecognitionApi.fetchAsset(paperId, assetId)
+    (sessionId ? interviewApi.fetchSessionAsset(sessionId, assetId)
+      : paperRecognitionApi.fetchAsset(paperId, assetId))
       .then(blob => {
         if (cancelled) return;
         objectUrl = URL.createObjectURL(blob);
@@ -242,7 +248,7 @@ function ImageOptionCard({
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [paperId, assetId]);
+  }, [paperId, assetId, sessionId]);
 
   return (
     <button

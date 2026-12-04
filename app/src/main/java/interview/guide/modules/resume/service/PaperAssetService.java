@@ -239,11 +239,11 @@ public class PaperAssetService {
   }
 
   public List<PaperAssetEntity> list(Long paperId) {
-    return assetRepository.findByPaperIdOrderByIdAsc(paperId);
+    return assetRepository.findByPaperIdAndStatusOrderByIdAsc(paperId, "ACTIVE");
   }
 
   public Optional<PaperAssetEntity> find(Long paperId, String assetKey) {
-    return assetRepository.findByPaperIdAndAssetKey(paperId, assetKey);
+    return assetRepository.findByPaperIdAndAssetKeyAndStatus(paperId, assetKey, "ACTIVE");
   }
 
   public byte[] download(PaperAssetEntity asset) {
@@ -254,7 +254,7 @@ public class PaperAssetService {
   }
 
   public void deleteByPaperId(Long paperId) {
-    for (PaperAssetEntity asset : list(paperId)) {
+    for (PaperAssetEntity asset : assetRepository.findByPaperIdOrderByIdAsc(paperId)) {
       try {
         storageService.deleteIfExists(asset.getStorageKey());
       } catch (Exception e) {

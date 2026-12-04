@@ -14,6 +14,10 @@ public interface PaperAssetRepository extends JpaRepository<PaperAssetEntity, Lo
 
   Optional<PaperAssetEntity> findByPaperIdAndAssetKey(Long paperId, String assetKey);
 
+  List<PaperAssetEntity> findByPaperIdAndStatusOrderByIdAsc(Long paperId, String status);
+
+  Optional<PaperAssetEntity> findByPaperIdAndAssetKeyAndStatus(Long paperId, String assetKey, String status);
+
   List<PaperAssetEntity> findByPaperIdAndParentKeyAndKindOrderByIdAsc(
       Long paperId, String parentKey, String kind);
 

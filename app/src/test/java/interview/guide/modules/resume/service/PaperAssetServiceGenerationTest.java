@@ -30,6 +30,24 @@ class PaperAssetServiceGenerationTest {
           mock(PaperRecognitionObjectService.class));
 
   @Test
+  @DisplayName("正常读取只查询活动素材，审计查询保留孤儿")
+  void normalReadsUseActiveScope() {
+    PaperAssetEntity active = new PaperAssetEntity();
+    active.setAssetKey("active");
+    PaperAssetEntity orphan = new PaperAssetEntity();
+    orphan.setAssetKey("orphan");
+    orphan.setStatus("ORPHANED");
+    when(repository.findByPaperIdAndStatusOrderByIdAsc(1L, "ACTIVE")).thenReturn(List.of(active));
+    when(repository.findByPaperIdAndAssetKeyAndStatus(1L, "orphan", "ACTIVE"))
+        .thenReturn(Optional.empty());
+    when(repository.findByPaperIdOrderByIdAsc(1L)).thenReturn(List.of(active, orphan));
+
+    assertThat(service.list(1L)).containsExactly(active);
+    assertThat(service.find(1L, "orphan")).isEmpty();
+    assertThat(repository.findByPaperIdOrderByIdAsc(1L)).containsExactly(active, orphan);
+  }
+
+  @Test
   @DisplayName("不同识别代次生成不同 assetKey 且不覆盖旧资源")
   void differentAttemptsCreateDifferentAssetKeys() {
     when(repository.findByPaperIdAndAssetKey(any(), anyString()))

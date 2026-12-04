@@ -31,6 +31,23 @@ LLM_PORT="${E2E_LLM_PORT:-18999}"
 OWNER_ID=4242
 WORK_DIR="${E2E_WORK_DIR:-$ROOT/build/recovery-e2e}"
 
+# 第一次启动：阈值放长，保证"在途任务"在被 kill 之前不会被这个进程自己的恢复调度器抢走；
+# 唯一例外是刚种下的知识库，必须走 pending 路径被接管。
+APP_FIRST_ENV=(
+  APP_ASYNC_RECOVERY_RESUME_PENDING_THRESHOLD=10m
+  APP_ASYNC_RECOVERY_RESUME_PROCESSING_THRESHOLD=10m
+  APP_ASYNC_RECOVERY_VECTORIZE_PENDING_THRESHOLD=8s
+  APP_ASYNC_RECOVERY_VECTORIZE_PROCESSING_THRESHOLD=10m
+)
+
+# 第二次、第三次启动：处理阈值放短，被杀掉的在途任务必须在重启后被立刻回收。
+APP_RESTART_ENV=(
+  APP_ASYNC_RECOVERY_RESUME_PENDING_THRESHOLD=10m
+  APP_ASYNC_RECOVERY_RESUME_PROCESSING_THRESHOLD=8s
+  APP_ASYNC_RECOVERY_VECTORIZE_PENDING_THRESHOLD=10m
+  APP_ASYNC_RECOVERY_VECTORIZE_PROCESSING_THRESHOLD=8s
+)
+
 APP_PID=""
 BLACKHOLE_PID=""
 P1_ID=""
@@ -167,12 +184,14 @@ assert_isolated() {
 
 start_app() {
   local label="$1"
+  shift
   local logfile="$WORK_DIR/app-${label}.log"
   : >"$logfile"
-  AI_BAILIAN_API_KEY="e2e-only-key" \
-  APP_AI_CONFIG_ENCRYPTION_KEY="e2e-only-provider-api-key-encryption-key" \
-  LOG_PATH="$WORK_DIR/logs-${label}" \
-  SERVER_PORT="$APP_PORT" \
+  env AI_BAILIAN_API_KEY="e2e-only-key" \
+    APP_AI_CONFIG_ENCRYPTION_KEY="e2e-only-provider-api-key-encryption-key" \
+    LOG_PATH="$WORK_DIR/logs-${label}" \
+    SERVER_PORT="$APP_PORT" \
+    "$@" \
     java -jar "$JAR" \
       --spring.config.additional-location="file:${ROOT}/scripts/e2e/" \
       --spring.profiles.active=e2e \
@@ -307,7 +326,7 @@ EOF
       (file_hash, name, original_filename, uploaded_at, owner_id, visibility, storage_key,
        content_type, file_size, vector_status, vector_attempt_id, vector_job_id, vector_updated_at)
       VALUES ('e2e-kb-hash', 'e2e-kb', 'e2e-kb.txt', now(), $OWNER_ID, 'PRIVATE', '$kb_key',
-              'text/plain', $kb_size, 'PROCESSING', 'e2e-old-attempt', 'e2e-old-job',
+              'text/plain', $kb_size, 'PENDING', NULL, 'e2e-old-job',
               now() - interval '1 hour')
       RETURNING id" | head -n 1 | tr -d '[:space:]')"
   [[ -n "$KB_ID" ]] || fail "种子知识库创建失败"
@@ -334,7 +353,7 @@ main() {
   start_blackhole
 
   # ---------- 第一次启动：表结构由 Flyway 建好之后，再落种子数据 ----------
-  start_app "first"
+  start_app "first" "${APP_FIRST_ENV[@]}"
   wait_ready
   seed_data
 
@@ -359,6 +378,8 @@ main() {
   # 因此在接管完成之后直接注入等价的行，语义与真实残留一致。
   wait_attempt_changed "knowledge_bases" "$KB_ID" "e2e-old-attempt" "vector_attempt_id" 240 \
     "KB 向量化任务已换新执行代次（接管完成）"
+  assert_eq "$(psql_q "SELECT vector_status FROM knowledge_bases WHERE id = $KB_ID")" \
+    "PROCESSING" "KB 向量化任务在途状态"
   sleep 8
   psql_q "INSERT INTO vector_store (id, content, metadata)
            VALUES (gen_random_uuid(), 'orphan',
@@ -380,7 +401,7 @@ main() {
 
   # ---------- 第二次启动：恢复调度器回收在途任务 ----------
   stop_blackhole
-  start_app "second"
+  start_app "second" "${APP_RESTART_ENV[@]}"
   wait_ready
 
   wait_sql "SELECT analysis_status FROM practice_papers WHERE id = $P2_ID" \
@@ -411,7 +432,7 @@ main() {
   # ---------- 第三次启动：重启本身不得产生任何重复副作用 ----------
   RECOVERY_BEFORE="$(psql_q "SELECT analysis_recovery_count FROM practice_papers WHERE id = $P2_ID")"
   kill_app "second"
-  start_app "third"
+  start_app "third" "${APP_RESTART_ENV[@]}"
   wait_ready
   sleep 20
 

@@ -21,16 +21,21 @@ import software.amazon.awssdk.services.s3.model.GetObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadBucketRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Request;
+import software.amazon.awssdk.services.s3.model.ListObjectsV2Response;
 import software.amazon.awssdk.services.s3.model.NoSuchBucketException;
 import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 import software.amazon.awssdk.services.s3.model.S3Exception;
+import software.amazon.awssdk.services.s3.model.S3Object;
 
 import java.io.IOException;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.LocalDateTime;
+import java.time.Instant;
 import java.time.format.DateTimeFormatter;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -42,8 +47,24 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class FileStorageService {
 
+    private static final int DEFAULT_LIST_LIMIT = 200;
+    private static final int MAX_LIST_KEYS = 1000;
+
     private final S3Client s3Client;
     private final StorageConfigProperties storageConfig;
+
+    /**
+     * 存储对象的最小只读视图，供 dry-run 审计报告使用。
+     */
+    public record StorageObject(String key, long size, Instant lastModified, String etag) {
+    }
+
+    /**
+     * 只读分页列举结果；{@code nextContinuationToken} 为空表示没有下一页。
+     */
+    public record StorageObjectPage(List<StorageObject> objects, String nextContinuationToken,
+                                    boolean truncated) {
+    }
 
     @PostConstruct
     public void init() {
@@ -59,6 +80,50 @@ public class FileStorageService {
      */
     public String uploadResume(MultipartFile file) {
         return uploadFile(file, "resumes");
+    }
+
+    /**
+     * 只读分页列举指定前缀下的对象，仅供 dry-run 报告使用，不做删除或覆盖。
+     *
+     * @param prefix            必填，例如 {@code papers/7/pages/task-1/}
+     * @param continuationToken 上一页返回的 token；首页传 null
+     * @param maxKeys           期望条数，默认 200，最大 1000
+     */
+    public StorageObjectPage listObjects(String prefix, String continuationToken, Integer maxKeys) {
+        if (prefix == null || prefix.isBlank()) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "列举前缀不能为空");
+        }
+        int limit = maxKeys == null
+            ? DEFAULT_LIST_LIMIT
+            : Math.max(1, Math.min(maxKeys, MAX_LIST_KEYS));
+        ListObjectsV2Request request = ListObjectsV2Request.builder()
+            .bucket(storageConfig.getBucket())
+            .prefix(prefix)
+            .maxKeys(limit)
+            .continuationToken(continuationToken == null || continuationToken.isBlank()
+                ? null : continuationToken)
+            .build();
+        try {
+            ListObjectsV2Response response = s3Client.listObjectsV2(request);
+            List<StorageObject> objects = response.contents() == null
+                ? List.of()
+                : response.contents().stream()
+                    .map(FileStorageService::toStorageObject)
+                    .toList();
+            return new StorageObjectPage(objects, response.nextContinuationToken(),
+                Boolean.TRUE.equals(response.isTruncated()));
+        } catch (S3Exception e) {
+            log.error("列举对象失败: prefix={}, error={}", prefix, e.getMessage(), e);
+            throw new BusinessException(ErrorCode.STORAGE_LIST_FAILED,
+                "对象列举失败: " + e.getMessage());
+        }
+    }
+
+    private static StorageObject toStorageObject(S3Object object) {
+        return new StorageObject(object.key(),
+            object.size() == null ? -1L : object.size(),
+            object.lastModified(),
+            object.eTag());
     }
 
     /**

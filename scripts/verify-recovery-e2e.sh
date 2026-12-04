@@ -53,8 +53,10 @@ redis_container() {
 }
 
 psql_q() {
+  # -q 必须带：否则 psql 会把 "INSERT 0 1" 这类命令标签混进捕获的返回值里，
+  # 后面拼 SQL 时会把整条语句弄脏。
   docker exec -e PGPASSWORD="$DB_PASSWORD" "$(pg_container)" \
-    psql -v ON_ERROR_STOP=1 -U "$DB_USER" -d "$DB_NAME" -tAc "$1"
+    psql -v ON_ERROR_STOP=1 -q -U "$DB_USER" -d "$DB_NAME" -tAc "$1"
 }
 
 redis_q() {
@@ -222,7 +224,7 @@ EOF
       VALUES ('e2e-upload-hash', 'e2e-original.txt', now(), $OWNER_ID, 'TEXT', 'NONE',
               'COMPLETED', 'COMPLETED', 'e2e-task-upload', 'e2e-attempt-upload',
               'UPLOAD_PREPARING', now() - interval '1 hour', 0)
-      RETURNING id")"
+      RETURNING id" | head -n 1 | tr -d '[:space:]')"
   [[ -n "$P1_ID" ]] || fail "种子试卷 P1 创建失败"
 
   key="papers/${P1_ID}/input/e2e-task-upload/originals/e2e-original.txt"
@@ -245,7 +247,7 @@ EOF
       VALUES ('e2e-inflight-hash', 'e2e-inflight.txt', now(), $OWNER_ID, 'TEXT', 'READY',
               'PENDING', 'e2e-task-inflight', now(), '1. 请解释数据库索引的作用。', 'COMPLETED',
               'e2e-task-inflight', 'UPLOADED', 1)
-      RETURNING id")"
+      RETURNING id" | head -n 1 | tr -d '[:space:]')"
   [[ -n "$P2_ID" ]] || fail "种子试卷 P2 创建失败"
 
   psql_q "INSERT INTO paper_pages (paper_id, page_no, source, status, text_content, has_figure, attempt, updated_at)

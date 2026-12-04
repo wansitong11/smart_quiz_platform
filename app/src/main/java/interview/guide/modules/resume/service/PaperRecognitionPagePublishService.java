@@ -81,6 +81,10 @@ public class PaperRecognitionPagePublishService {
       return false;
     }
     pages.resetProcessingPages(paperId, now);
+    jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'PREPARING', lease_until = NULL "
+            + "WHERE paper_id = ? AND recognition_task_id = ? AND recognition_attempt_id = ? "
+            + "AND owner_id = ? AND state = 'UPLOADING' AND lease_until < ?",
+        paperId, execution.taskId(), execution.attemptId(), execution.ownerId(), now);
     return true;
   }
 

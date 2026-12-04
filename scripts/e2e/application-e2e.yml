@@ -125,30 +125,6 @@ app:
     region: us-east-1
     auto-create-bucket: true
     path-style: true
-  async:
-    recovery:
-      # 原文件上传 / 输入处理链路：把阈值压到秒级，让恢复调度器在测试里真的动起来。
-      paper-input:
-        enabled: true
-        pending-threshold: 8s
-        processing-threshold: 8s
-        interval-ms: 2000
-        batch-size: 20
-        max-recovery-count: 5
-      # 切题链路：只回收"在途被杀"的任务；pending 阈值保持很长，
-      # 避免正常排队中的任务被反复补投，掩盖真正的在途恢复行为。
-      resume-analyze:
-        enabled: true
-        pending-threshold: 10m
-        processing-threshold: 8s
-        interval-ms: 2000
-        batch-size: 20
-        max-recovery-count: 5
-      # 向量化链路：验证被强杀后遗留的孤儿临时向量，在下次接管时被清掉。
-      vectorize:
-        enabled: true
-        pending-threshold: 8s
-        processing-threshold: 8s
-        interval-ms: 2000
-        batch-size: 20
-        max-recovery-count: 5
+# app.async.recovery 刻意不在这里覆盖：
+# 基础配置里这些阈值是带占位符的（APP_ASYNC_RECOVERY_*），
+# 由验收脚本按进程实例分别注入，才能让"在途被杀"成为确定行为。

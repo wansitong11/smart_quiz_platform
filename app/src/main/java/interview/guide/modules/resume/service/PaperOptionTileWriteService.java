@@ -27,6 +27,21 @@ public class PaperOptionTileWriteService {
   private final TransactionalExecutor transactions;
 
   @Transactional
+  public void updateCutOffsets(Long paperId, String parentKey, String sourceAttemptId,
+                               String cutOffsets) {
+    lockOwner(paperId);
+    PaperAssetEntity current = assets.findByPaperIdAndAssetKeyAndStatus(paperId, parentKey, "ACTIVE")
+        .orElse(null);
+    if (current == null || !"OPTION_ROW".equals(current.getKind())
+        || !Objects.equals(current.getSourceAttemptId(), sourceAttemptId)) {
+      PaperFlowLog.warn("ASSET_CUT_OFFSETS_STALE_REPORT_ONLY paperId={}, key={}", paperId, parentKey);
+      return;
+    }
+    current.setCutOffsets(cutOffsets);
+    assets.save(current);
+  }
+
+  @Transactional
   public void supersedeExcept(Long paperId, String parentKey, List<String> retainedKeys) {
     lockOwner(paperId);
     List<PaperAssetEntity> superseded = assets

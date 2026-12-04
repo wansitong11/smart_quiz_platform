@@ -129,6 +129,27 @@ class PaperOptionTileWriteServiceTest {
   }
 
   @Test
+  @DisplayName("旧父行已软标时切线更新不保存旧实体，不能复活素材")
+  void staleParentOffsetsCannotResurrectAsset() {
+    service.updateCutOffsets(1L, "parent", "attempt", "0.5");
+
+    verify(assets, never()).save(any());
+  }
+
+  @Test
+  @DisplayName("切线更新只修改锁内查询的活动父行")
+  void offsetsUpdateCurrentParentOnly() {
+    parent();
+
+    service.updateCutOffsets(1L, "parent", "attempt", "0.5");
+
+    var current = assets.findByPaperIdAndAssetKeyAndStatus(1L, "parent", "ACTIVE").orElseThrow();
+    assertThat(current.getCutOffsets()).isEqualTo("0.5");
+    assertThat(current.getStatus()).isEqualTo("ACTIVE");
+    verify(assets).save(current);
+  }
+
+  @Test
   @DisplayName("父素材候选未发布或未验证时不登记不上传")
   void missingPublishedParentOnlyReports() {
     parent();

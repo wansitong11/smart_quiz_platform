@@ -136,8 +136,8 @@ public class PaperAssetService {
   }
 
   public void updateCutOffsets(PaperAssetEntity asset, String cutOffsets) {
-    asset.setCutOffsets(cutOffsets);
-    assetRepository.save(asset);
+    optionTiles.updateCutOffsets(asset.getPaperId(), asset.getAssetKey(),
+        asset.getSourceAttemptId(), cutOffsets);
   }
 
   public List<PaperAssetEntity> list(Long paperId) {

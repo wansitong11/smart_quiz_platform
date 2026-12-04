@@ -6,6 +6,7 @@ import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.infrastructure.file.FileHashService;
 import interview.guide.infrastructure.file.FileStorageService;
 import interview.guide.common.transaction.TransactionalExecutor;
+import interview.guide.common.config.StorageConfigProperties;
 import interview.guide.modules.resume.mapper.ResumeMapper;
 import interview.guide.infrastructure.redis.InterviewSessionCache;
 import interview.guide.modules.auth.security.OwnerScope;
@@ -49,6 +50,7 @@ import interview.guide.modules.voiceinterview.repository.VoiceEvaluationVersionR
 import interview.guide.modules.voiceinterview.repository.VoiceInterviewSessionRepository;
 import interview.guide.modules.voiceinterview.service.VoiceEvaluationFinishService;
 import java.time.LocalDateTime;
+import java.net.URI;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
@@ -74,6 +76,12 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.AnnotationTransactionAttributeSource;
 import org.springframework.transaction.interceptor.TransactionInterceptor;
 import tools.jackson.databind.ObjectMapper;
+import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
+import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
+import software.amazon.awssdk.core.sync.RequestBody;
+import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.s3.S3Client;
+import software.amazon.awssdk.services.s3.model.PutObjectRequest;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -489,6 +497,59 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
             + "page_attempt_id,sha256,content_length,verified,state,created_at) "
             + "VALUES (?,?,?,?,42,?,?,?,1,TRUE,'UPLOADED',CURRENT_TIMESTAMP)",
         objectKey, paperId, id(), id(), pageNo, id(), "a".repeat(64));
+  }
+
+  @Test
+  @DisplayName("真实隔离存储分页报告排除活动和孤儿登记键，空报告页也能继续")
+  void unregisteredObjectReportPaginatesWithoutDeletingKnownObjects() {
+    assertThat(System.getenv("APP_STORAGE_ENDPOINT")).isEqualTo("http://localhost:9000");
+    assertThat(System.getenv("APP_STORAGE_BUCKET")).isEqualTo("smart-quiz-it");
+    PracticePaperEntity paper = paper();
+    String task = id();
+    String prefix = "papers/" + paper.getId() + "/pages/" + task + "/";
+    List<String> keys = List.of(prefix + "1-active", prefix + "2-orphan", prefix + "3-page",
+        prefix + "4-failed-candidate", prefix + "5-unknown");
+    PaperAssetEntity active = figure(paper.getId(), keys.get(0), id());
+    assets.saveAndFlush(active);
+    PaperAssetEntity orphan = figure(paper.getId(), keys.get(1), id());
+    orphan.setStatus("ORPHANED");
+    orphan.setOrphanReason("SUPERSEDED");
+    assets.saveAndFlush(orphan);
+    PaperPageEntity page = page(paper.getId(), 1, PageStatus.READY);
+    page.setImageKey(keys.get(2));
+    pages.saveAndFlush(page);
+    candidate(paper.getId(), 1, keys.get(3));
+    jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'FAILED' WHERE object_key = ?", keys.get(3));
+    try (var client = S3Client.builder().endpointOverride(URI.create(System.getenv("APP_STORAGE_ENDPOINT")))
+        .region(Region.US_EAST_1).forcePathStyle(true)
+        .credentialsProvider(StaticCredentialsProvider.create(AwsBasicCredentials.create(
+            System.getenv("APP_STORAGE_ACCESS_KEY"), System.getenv("APP_STORAGE_SECRET_KEY"))))
+        .build()) {
+      for (String key : keys) {
+        client.putObject(PutObjectRequest.builder().bucket("smart-quiz-it").key(key).build(),
+            RequestBody.fromBytes(new byte[] {1}));
+      }
+      StorageConfigProperties config = new StorageConfigProperties();
+      config.setBucket("smart-quiz-it");
+      FileStorageService storage = new FileStorageService(client, config);
+      var reporter = new PaperAssetOrphanReportService(assets, jdbc, storage);
+      var first = reporter.reportUnregistered(paper.getId(), task, null, 2);
+      assertThat(first.objects()).isEmpty();
+      assertThat(first.dryRun()).isTrue();
+      assertThat(first.truncated()).isTrue();
+      assertThat(first.nextCursor()).isNotBlank();
+      var second = reporter.reportUnregistered(paper.getId(), task, first.nextCursor(), 2);
+      assertThat(second.objects()).isEmpty();
+      assertThat(second.nextCursor()).isNotBlank();
+      var last = reporter.reportUnregistered(paper.getId(), task, second.nextCursor(), 2);
+      assertThat(last.objects()).singleElement().satisfies(object -> {
+        assertThat(object.objectKey()).isEqualTo(keys.get(4));
+        assertThat(object.metadataComplete()).isFalse();
+      });
+      assertThat(last.truncated()).isFalse();
+      assertThat(last.dryRun()).isTrue();
+      assertThat(storage.listObjects(prefix, null, 100).objects()).hasSize(5);
+    }
   }
 
   private static PracticePaperEntity paper() {

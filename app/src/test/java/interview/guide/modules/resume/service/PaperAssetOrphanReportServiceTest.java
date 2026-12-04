@@ -1,6 +1,8 @@
 package interview.guide.modules.resume.service;
 
 import interview.guide.modules.resume.model.PaperAssetEntity;
+import interview.guide.infrastructure.file.FileStorageService;
+import interview.guide.common.exception.BusinessException;
 import interview.guide.modules.resume.repository.PaperAssetRepository;
 import java.sql.ResultSet;
 import java.util.List;
@@ -12,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -25,7 +28,67 @@ import static org.mockito.Mockito.when;
 class PaperAssetOrphanReportServiceTest {
   private final PaperAssetRepository assets = mock(PaperAssetRepository.class);
   private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
-  private final PaperAssetOrphanReportService service = new PaperAssetOrphanReportService(assets, jdbc);
+  private final FileStorageService storage = mock(FileStorageService.class);
+  private final PaperAssetOrphanReportService service = new PaperAssetOrphanReportService(assets, jdbc, storage);
+
+  @Test
+  @DisplayName("未登记报告只列指定任务前缀，排除任意状态登记键并透传游标")
+  void reportsUnregisteredObjectsWithoutDeletingOrRefillingPage() {
+    String prefix = "papers/1/pages/task/";
+    var active = object(prefix + "active");
+    var orphan = object(prefix + "orphan");
+    var page = object(prefix + "page");
+    var failedCandidate = object(prefix + "failed-candidate");
+    var unknown = object(prefix + "unknown");
+    var outside = object("papers/2/pages/task/outside");
+    when(storage.listObjects(prefix, "cursor", 73)).thenReturn(new FileStorageService.StorageObjectPage(
+        List.of(active, orphan, page, failedCandidate, unknown, outside), "next-cursor", true));
+    when(jdbc.queryForList(anyString(), eq(String.class), any(Object[].class)))
+        .thenReturn(List.of(active.key(), orphan.key(), page.key(), failedCandidate.key()));
+
+    var report = service.reportUnregistered(1L, "task", "cursor", 73);
+
+    assertThat(report.prefix()).isEqualTo(prefix);
+    assertThat(report.nextCursor()).isEqualTo("next-cursor");
+    assertThat(report.truncated()).isTrue();
+    assertThat(report.dryRun()).isTrue();
+    assertThat(report.objects()).singleElement().satisfies(item -> {
+      assertThat(item.objectKey()).isEqualTo(unknown.key());
+      assertThat(item.metadataComplete()).isFalse();
+    });
+    verify(storage).listObjects(prefix, "cursor", 73);
+    verify(storage, never()).deleteIfExists(anyString());
+    verify(jdbc, never()).update(anyString(), any(Object[].class));
+  }
+
+  @Test
+  @DisplayName("过滤后空页仍保留存储游标，不误报扫描结束")
+  void emptyReportStillReturnsNextStorageCursor() {
+    String prefix = "papers/1/pages/task/";
+    when(storage.listObjects(prefix, null, 20)).thenReturn(new FileStorageService.StorageObjectPage(
+        List.of(), "more", true));
+
+    var report = service.reportUnregistered(1L, "task", null, 20);
+
+    assertThat(report.objects()).isEmpty();
+    assertThat(report.nextCursor()).isEqualTo("more");
+    assertThat(report.truncated()).isTrue();
+    assertThat(report.dryRun()).isTrue();
+    verify(jdbc, never()).queryForList(anyString(), eq(String.class), any(Object[].class));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "../other", "task/other", "task\\other"})
+  @DisplayName("不合法任务标识不会扩大列举前缀")
+  void rejectsUnsafeTaskPrefix(String taskId) {
+    assertThatThrownBy(() -> service.reportUnregistered(1L, taskId, null, 20))
+        .isInstanceOf(BusinessException.class);
+    verify(storage, never()).listObjects(anyString(), any(), any());
+  }
+
+  private FileStorageService.StorageObject object(String key) {
+    return new FileStorageService.StorageObject(key, 1L, null, "etag");
+  }
 
   @ParameterizedTest
   @ValueSource(strings = {"PUBLISHED", "UPLOADED"})

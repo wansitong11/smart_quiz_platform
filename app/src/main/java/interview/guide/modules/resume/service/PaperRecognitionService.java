@@ -113,6 +113,7 @@ public class PaperRecognitionService {
   private final PageTextMerger pageTextMerger;
   private final List<DocumentParser> documentParsers;
   private final PaperAssetService assetService;
+  private final PaperPageDeletionService pageDeletions;
   private final PaperInputObjectService inputObjects;
   private final PaperOriginalUploadService originalUploads;
   private final PaperContentGuard paperContentGuard;
@@ -148,6 +149,7 @@ public class PaperRecognitionService {
       PageTextMerger pageTextMerger,
       List<DocumentParser> documentParsers,
       PaperAssetService assetService,
+      PaperPageDeletionService pageDeletions,
       PaperInputObjectService inputObjects,
       PaperOriginalUploadService originalUploads,
       PaperContentGuard paperContentGuard,
@@ -182,6 +184,7 @@ public class PaperRecognitionService {
     this.pageTextMerger = pageTextMerger;
     this.documentParsers = documentParsers;
     this.assetService = assetService;
+    this.pageDeletions = pageDeletions;
     this.inputObjects = inputObjects;
     this.originalUploads = originalUploads;
     this.paperContentGuard = paperContentGuard;
@@ -1451,34 +1454,12 @@ public class PaperRecognitionService {
   public void deletePage(Long paperId, int pageNo) {
     requirePaperForWrite(paperId);
     paperContentGuard.withPaperLock(paperId, () -> {
-      paperContentGuard.assertNoActiveAttempt(paperId);
-      PracticePaperEntity paper = requirePaper(paperId);
-      assertRecognitionIdle(paper);
-      PaperPageEntity page = requirePage(paperId, pageNo);
-      PaperFlowLog.event("PAGE_DELETE_BEGIN pageNo={}, status={}, imageKey={}",
-          pageNo, page.getStatus(), page.getImageKey());
-      if (pageRepository.countByPaperId(paperId) <= 1) {
-        throw new BusinessException(ErrorCode.BAD_REQUEST, "至少要保留 1 页");
-      }
-      String imageKey = page.getImageKey();
-      transactionalExecutor.run(() -> {
-        pageRepository.delete(page);
-        pageRepository.shiftPageNumbersUp(paperId, pageNo);
-        pageRepository.shiftPageNumbersDown(paperId, pageNo);
-        paper.setPageCount((int) pageRepository.countByPaperId(paperId));
-        paper.setRecognitionUpdatedAt(LocalDateTime.now());
-        refreshAfterManualEdit(paper);
-        resumeRepository.save(paper);
-        resumeRepository.incrementContentRevision(paperId, LocalDateTime.now());
-      });
-      try {
-        storageService.deleteIfExists(imageKey);
-      } catch (Exception e) {
-        log.warn("删除页图失败（数据库已删除）: key={}", imageKey, e);
-        PaperFlowLog.error("PAGE_IMAGE_DELETE_FAILED key={}", e, imageKey);
-      }
+      var result = pageDeletions.delete(paperId, pageNo, ownerScope.currentUserId());
+      PaperFlowLog.warn("PAGE_IMAGE_ORPHAN_REPORT_ONLY paperId={}, pageNo={}, objectKey={}, "
+              + "kind=PAGE_IMAGE, source=PAGE_DELETED, reason=PAGE_DELETED, metadata_complete=false",
+          paperId, pageNo, result.imageKey());
       PaperFlowLog.event("PAGE_DELETE_END pageNo={}, pageCount={}",
-          pageNo, paper.getPageCount());
+          pageNo, result.pageCount());
     });
   }
 

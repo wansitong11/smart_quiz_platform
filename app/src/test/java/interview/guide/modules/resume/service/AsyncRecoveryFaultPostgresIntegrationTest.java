@@ -44,6 +44,7 @@ import interview.guide.modules.resume.repository.ResumeAnalysisRepository;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import interview.guide.modules.voiceinterview.model.OralPracticeEvaluationEntity;
 import interview.guide.modules.voiceinterview.model.OralPracticeSessionEntity;
+import interview.guide.modules.voiceinterview.model.VoiceEvaluationVersionEntity;
 import interview.guide.modules.voiceinterview.repository.VoiceEvaluationVersionRepository;
 import interview.guide.modules.voiceinterview.repository.VoiceInterviewSessionRepository;
 import interview.guide.modules.voiceinterview.service.VoiceEvaluationFinishService;
@@ -302,6 +303,11 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
         .evaluateStatus(AsyncTaskStatus.PROCESSING).evaluateAttemptId(id())
         .evaluateCompletedAttemptId("previous").build();
     voiceSessions.saveAndFlush(session);
+    VoiceEvaluationVersionEntity previous = new VoiceEvaluationVersionEntity();
+    previous.setSessionId(session.getId());
+    previous.setAttemptId("previous");
+    previous.setResultJson("{\"feedback\":\"历史结果\"}");
+    versions.saveAndFlush(previous);
     VoiceInterviewSessionRepository failing = mock(VoiceInterviewSessionRepository.class, delegatesTo(voiceSessions));
     doThrow(fault()).when(failing).save(any());
     var service = transactional(new VoiceEvaluationFinishService(failing, versions, mapper));
@@ -312,7 +318,9 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
         .isInstanceOf(BusinessException.class);
 
     assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM voice_evaluation_versions WHERE session_id = ?",
-        Long.class, session.getId())).isZero();
+        Long.class, session.getId())).isEqualTo(1);
+    assertThat(versions.findById(previous.getId()).orElseThrow().getResultJson())
+        .isEqualTo(previous.getResultJson());
     assertThat(voiceSessions.findById(session.getId()).orElseThrow().getEvaluateCompletedAttemptId())
         .isEqualTo("previous");
   }
@@ -325,6 +333,10 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
     kb.setQuestionGenTaskId(id());
     knowledgeBases.saveAndFlush(kb);
     var questions = context.getBean(KnowledgeBaseQuestionRepository.class);
+    KnowledgeBaseQuestionEntity historical = new KnowledgeBaseQuestionEntity();
+    historical.setKnowledgeBase(kb);
+    historical.setQuestion("历史题目");
+    questions.saveAndFlush(historical);
     KnowledgeBaseQuestionRepository failing = mock(KnowledgeBaseQuestionRepository.class, delegatesTo(questions));
     doThrow(fault()).when(failing).countByKnowledgeBase_Id(kb.getId());
     var service = transactional(new QuestionGenerationStateService(mock(OwnerScope.class), knowledgeBases, failing, mapper));
@@ -334,7 +346,8 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
     assertThatThrownBy(() -> service.appendQuestionsAndComplete(kb.getId(), kb.getQuestionGenTaskId(),
         List.of(question), 0)).isInstanceOf(BusinessException.class);
 
-    assertThat(questions.countByKnowledgeBase_Id(kb.getId())).isZero();
+    assertThat(questions.countByKnowledgeBase_Id(kb.getId())).isEqualTo(1);
+    assertThat(questions.findById(historical.getId()).orElseThrow().getQuestion()).isEqualTo("历史题目");
     assertThat(knowledgeBases.findById(kb.getId()).orElseThrow().getQuestionGenStatus())
         .isEqualTo(QuestionGenStatus.PROCESSING);
   }

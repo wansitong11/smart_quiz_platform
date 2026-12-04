@@ -461,7 +461,9 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
 
     // 旧 worker 完成登记（行锁 + 代次校验 + 接管前清理都在这一事务内），然后停顿
     service.registerVectorJob(kb.getId(), oldAttempt, oldJob);
-    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store", Long.class)).isZero();
+    // vector_store 全表共享，其他用例遗留的正式向量行不参与清理：只断言本知识库的临时向量被清掉
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_target_id' = ?",
+        Long.class, kb.getId().toString())).isZero();
 
     // 停顿期间执行权被收回：重新向量化把状态改回 PENDING 并清空 attempt，新 worker 领取新代次
     kb.setVectorStatus(VectorStatus.PENDING);
@@ -477,9 +479,10 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
     assertThatThrownBy(() -> service.registerVectorJob(kb.getId(), oldAttempt, oldJob))
         .isInstanceOf(BusinessException.class)
         .hasMessageContaining("执行权已失效");
-    assertThat(jdbc.queryForObject("SELECT content FROM vector_store", String.class)).isEqualTo("new");
-    assertThat(jdbc.queryForObject("SELECT metadata->>'kb_vector_job_id' FROM vector_store",
-        String.class)).isEqualTo(newJob);
+    assertThat(jdbc.queryForObject("SELECT content FROM vector_store WHERE metadata->>'kb_target_id' = ?",
+        String.class, kb.getId().toString())).isEqualTo("new");
+    assertThat(jdbc.queryForObject("SELECT metadata->>'kb_vector_job_id' FROM vector_store WHERE metadata->>'kb_target_id' = ?",
+        String.class, kb.getId().toString())).isEqualTo(newJob);
   }
 
   @Test

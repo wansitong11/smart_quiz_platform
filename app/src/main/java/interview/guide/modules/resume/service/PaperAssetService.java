@@ -53,6 +53,7 @@ public class PaperAssetService {
       entity.setKind(asset.kind().name());
       entity.setRole(asset.role() == null ? null : asset.role().name());
       entity.setStorageKey(storageKey);
+      entity.setAnchorLine(asset.anchorLineIndex());
       entity.setAnchorText(asset.anchorText());
       entity.setLayout(asset.layout());
       entity.setOptionCount(asset.optionCount());
@@ -87,6 +88,7 @@ public class PaperAssetService {
       entity.setKind(asset.kind().name());
       entity.setRole(asset.role() == null ? null : asset.role().name());
       entity.setStorageKey(storageKey);
+      entity.setAnchorLine(asset.anchorLineIndex());
       entity.setAnchorText(asset.anchorText());
       entity.setLayout(asset.layout());
       entity.setOptionCount(asset.optionCount());

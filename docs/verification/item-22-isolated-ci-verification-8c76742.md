@@ -1,7 +1,8 @@
-# Item 22 隔离 CI 验证记录（PR #7，交付 worker，2026-12-04）
+# Item 22 隔离 CI 验证记录（PR #7，`8c76742` 阶段归档）
 
-本轮只交付 worker 验证，不构成合并/部署授权。所有结论来自隔离 GitHub Actions（`wansitong11/smart_quiz_platform`），
-分支 `wansitong11/harden-async-recovery`，未在本地跑服务或共享库。
+> **归档说明**：本文档仅保留旧 head `8c76742` 阶段的验证记录；最新收口证据（头提交 `a821938`，含双线程 PG `FOR UPDATE` 行锁争用、`updateVectorStatusToPending` 与晋升回滚测试、已交卷 legacy 契约与人工核对草稿对齐及最新 CI Run）见 `docs/verification/item-22-2026-12-04.md` 与 `docs/verification/item-22-release-checklist.md`。
+
+本记录对应旧提交 `8c76742`（Draft PR #7，`wansitong11/harden-async-recovery`），不构成合并/部署授权。所有结论来自隔离 GitHub Actions（`wansitong11/smart_quiz_platform`），未在本地跑服务或共享库。
 
 ## 最终 HEAD 与关键 Run
 
@@ -14,7 +15,7 @@
 
 - RAG PostgreSQL integration（head `8c76742`，job `145053890972`）：`RAG PostgreSQL test cases: total=3 skipped=0 executed=3`。
   覆盖 `KnowledgeBasePersistencePgIntegrationTest` 三用例：登记事务内清理失败整体回滚（值级断言行三字段回到原值 + 清理失败则临时向量不被清掉）、
-  登记成功提交 jobId 并清掉同库孤儿临时向量、并发代次护栏拒绝滞后的旧 worker。
+  登记成功提交 jobId 并清掉同库孤儿临时向量、单线程顺序代次护栏拒绝滞后的旧 worker（后续在 `a821938` 已升级为真实双线程 `FOR UPDATE` 行锁争用并补齐 `updateVectorStatusToPending` 与晋升回滚）。
 - Backend PostgreSQL integration（head `8c76742`，job `145054051286`）：`postgres test cases: total=33 skipped=0 executed=33`。
   含新增 `LegacyPaperAttemptPostgresIntegrationTest` 六用例全 PASSED：唯一未答 CREATED 会话复用原 sessionId（数量仍 1、恢复计数不变、不回填身份）、
   已答 IN_PROGRESS 连续调用幂等、两会话拒绝、零会话拒绝、代次不一致提示版本已变更、再练入口拒绝。

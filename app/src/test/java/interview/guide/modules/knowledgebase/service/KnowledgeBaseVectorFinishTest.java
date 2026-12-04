@@ -2,6 +2,8 @@ package interview.guide.modules.knowledgebase.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -33,6 +35,7 @@ class KnowledgeBaseVectorFinishTest {
     assertThatThrownBy(() -> service.activateVectorJobAndUpdateSnapshot(1L, "attempt", "old", 1, "{}"))
         .isInstanceOf(BusinessException.class);
     verify(vectors, never()).deleteByKnowledgeBaseId(1L);
+    verify(vectors, never()).deleteOrphanTempVectors(anyLong(), anyString());
   }
 
   @Test
@@ -59,6 +62,8 @@ class KnowledgeBaseVectorFinishTest {
     assertThat(kb.getVectorStatus()).isEqualTo(VectorStatus.COMPLETED);
     assertThat(kb.getChunkCount()).isEqualTo(2);
     assertThat(kb.getVectorAttemptId()).isNull();
+    // 晋升前先清理同一知识库下其他任务遗留的临时向量
+    verify(vectors).deleteOrphanTempVectors(1L, "job");
   }
 
   private KnowledgeBaseEntity processing() {

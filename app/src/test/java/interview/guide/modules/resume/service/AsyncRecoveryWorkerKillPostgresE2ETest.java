@@ -841,6 +841,19 @@ class AsyncRecoveryWorkerKillPostgresE2ETest {
     jdbc.update("INSERT INTO vector_store (id, content, metadata) VALUES (?::uuid, 'old-official-vector', ?::json)",
         oldVectorId, mapper.writeValueAsString(java.util.Map.of("kb_id", String.valueOf(kbId))));
 
+    // 另一个知识库已发布的正式向量：本次恢复与晋升不得波及它
+    KnowledgeBaseEntity otherKb = new KnowledgeBaseEntity();
+    otherKb.setOwnerId(42L);
+    otherKb.setFileHash(id());
+    otherKb.setName("e2e-vector-kb-other");
+    otherKb.setOriginalFilename("kb-other.txt");
+    otherKb.setUploadedAt(LocalDateTime.now());
+    otherKb.setVectorStatus(VectorStatus.COMPLETED);
+    otherKb = knowledgeBases.saveAndFlush(otherKb);
+    String otherVectorId = id();
+    jdbc.update("INSERT INTO vector_store (id, content, metadata) VALUES (?::uuid, 'other-official-vector', ?::json)",
+        otherVectorId, mapper.writeValueAsString(java.util.Map.of("kb_id", String.valueOf(otherKb.getId()))));
+
     resetStreamGroup(AsyncTaskStreamConstants.KB_VECTORIZE_STREAM_KEY,
         AsyncTaskStreamConstants.KB_VECTORIZE_GROUP_NAME);
     assertThat(vectorizeProducer.sendVectorizeTask(kbId)).isTrue();
@@ -864,6 +877,12 @@ class AsyncRecoveryWorkerKillPostgresE2ETest {
           AsyncTaskStreamConstants.KB_VECTORIZE_GROUP_NAME)).isGreaterThanOrEqualTo(1L);
 
       killForciblyAndWait(worker1);
+
+      // 被强杀的 worker 来不及清理自己写入的临时向量：它们仍留在 vector_store 里等待接管方清理
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, killedJobId)).isGreaterThanOrEqualTo(1L);
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_target_id' = ?",
+          Long.class, String.valueOf(kbId))).isGreaterThanOrEqualTo(1L);
 
       jdbc.update("UPDATE knowledge_bases SET vector_updated_at = NOW() - INTERVAL '30 minutes' WHERE id = ?", kbId);
       vectorizeRecovery.recoverStuckTasks();
@@ -891,6 +910,20 @@ class AsyncRecoveryWorkerKillPostgresE2ETest {
       // 按批准方案 §9.3/P4：强杀残留的非当前 job 临时向量必须在对账/激活后清理完毕，不得永久孤立在 vector_store
       assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_target_id' = ?",
           Long.class, String.valueOf(kbId))).isZero();
+      // 被强杀任务的临时向量必须按 job 精确清掉，不能只靠 kb_target_id 汇总判断
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_vector_job_id' = ?",
+          Long.class, killedJobId)).isZero();
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_id' LIKE ?",
+          Long.class, "pending:" + kbId + ":%")).isZero();
+      // 新版本已成为唯一正式向量，且不再带临时标记
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_id' = ? "
+              + "AND metadata->>'kb_target_id' IS NULL AND metadata->>'kb_vector_job_id' IS NULL",
+          Long.class, String.valueOf(kbId))).isEqualTo(done.getChunkCount().longValue());
+      // 其他知识库已发布的正式向量不受影响
+      assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE id = ?::uuid",
+          Long.class, otherVectorId)).isEqualTo(1L);
+      assertThat(jdbc.queryForObject("SELECT content FROM vector_store WHERE id = ?::uuid",
+          String.class, otherVectorId)).isEqualTo("other-official-vector");
     } finally {
       destroyQuietly(worker1);
       destroyQuietly(worker2);

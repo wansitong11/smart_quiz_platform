@@ -124,6 +124,9 @@ public class KnowledgeBaseVectorService {
             if (attemptId != null && persistenceService != null) {
                 persistenceService.registerVectorJob(knowledgeBaseId, attemptId, jobId);
             }
+            // 接管旧任务时先清掉遗留临时向量：被强杀的 worker 来不及清理自己的临时行，
+            // 这些行既不会晋升为正式向量，也不会被检索命中，只会一直留在 vector_store。
+            cleanupOrphanTempVectors(knowledgeBaseId, jobId);
             log.info("开始向量化知识库: kbId={}, jobId={}, contentLength={}",
                 knowledgeBaseId, jobId, content.length());
 
@@ -360,6 +363,7 @@ public class KnowledgeBaseVectorService {
     private void activateVectorJob(Long knowledgeBaseId, String jobId) {
         runVectorRepositoryMutation(() -> {
             vectorRepository.deleteByKnowledgeBaseId(knowledgeBaseId);
+            vectorRepository.deleteOrphanTempVectors(knowledgeBaseId, jobId);
             vectorRepository.promoteVectorJob(knowledgeBaseId, jobId);
         });
     }
@@ -408,6 +412,25 @@ public class KnowledgeBaseVectorService {
             runVectorRepositoryMutation(() -> vectorRepository.deleteByVectorJobId(jobId));
         } catch (Exception cleanupError) {
             log.warn("清理临时向量数据失败，可后续按 jobId 补偿: kbId={}, jobId={}, error={}",
+                knowledgeBaseId, jobId, ErrorLogSanitizer.summarize(cleanupError),
+                ErrorLogSanitizer.forLogging(cleanupError));
+        }
+    }
+
+    /**
+     * 清理同一知识库下其他任务遗留的临时向量（不含当前任务）。
+     * <p>
+     * 清理失败不阻断本次向量化：晋升阶段还会再做一次同样的清理，
+     * 正式向量在晋升成功前保持不变。
+     */
+    private void cleanupOrphanTempVectors(Long knowledgeBaseId, String jobId) {
+        if (knowledgeBaseId == null || jobId == null) {
+            return;
+        }
+        try {
+            runVectorRepositoryMutation(() -> vectorRepository.deleteOrphanTempVectors(knowledgeBaseId, jobId));
+        } catch (Exception cleanupError) {
+            log.warn("清理遗留临时向量失败，晋升阶段会重试: kbId={}, jobId={}, error={}",
                 knowledgeBaseId, jobId, ErrorLogSanitizer.summarize(cleanupError),
                 ErrorLogSanitizer.forLogging(cleanupError));
         }

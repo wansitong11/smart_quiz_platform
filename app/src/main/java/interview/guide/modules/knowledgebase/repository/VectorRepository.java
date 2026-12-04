@@ -123,6 +123,44 @@ public class VectorRepository {
     }
 
     /**
+     * 清理同一知识库下不属于当前任务的遗留临时向量。
+     * <p>
+     * 临时向量的 kb_id 形如 pending:{kbId}:{jobId}，只对本次任务可见（检索按正式 kb_id 过滤）。
+     * worker 被 SIGKILL 时进程没有机会执行自身清理，这些临时行会一直残留在 vector_store 中；
+     * 新任务接管或晋升时必须先按目标知识库清掉这些孤儿临时向量。
+     * <p>
+     * 正式向量（kb_id 等于知识库 ID，没有 kb_target_id）不在清理范围内：
+     * 旧版本正式向量由调用方按“替换”语义单独删除，本方法只处理临时行。
+     *
+     * @param knowledgeBaseId 目标知识库 ID
+     * @param jobId 当前任务 ID，该任务的临时向量必须保留
+     * @return 删除行数
+     */
+    public int deleteOrphanTempVectors(Long knowledgeBaseId, String jobId) {
+        String sql = """
+            DELETE FROM vector_store
+            WHERE (metadata->>'kb_target_id' = ?
+                   OR metadata->>'kb_id' LIKE ?)
+              AND (metadata->>'kb_vector_job_id' IS NULL
+                   OR metadata->>'kb_vector_job_id' <> ?)
+            """;
+        try {
+            int deletedRows = jdbcTemplate.update(sql, knowledgeBaseId.toString(),
+                "pending:" + knowledgeBaseId + ":%", jobId);
+            if (deletedRows > 0) {
+                log.info("已清理遗留临时向量数据: kbId={}, jobId={}, 删除行数={}",
+                    knowledgeBaseId, jobId, deletedRows);
+            }
+            return deletedRows;
+        } catch (Exception e) {
+            log.error("清理遗留临时向量数据失败: kbId={}, jobId={}, error={}",
+                knowledgeBaseId, jobId, e.getMessage(), e);
+            throw new BusinessException(
+                ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED, "清理遗留临时向量数据失败");
+        }
+    }
+
+    /**
      * 将临时向量任务提升为当前知识库的正式向量数据。
      */
     public int promoteVectorJob(Long knowledgeBaseId, String jobId) {

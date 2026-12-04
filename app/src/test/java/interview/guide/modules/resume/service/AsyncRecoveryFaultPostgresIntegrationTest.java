@@ -389,6 +389,54 @@ class AsyncRecoveryFaultPostgresIntegrationTest {
   }
 
   @Test
+  @DisplayName("H2 强杀残留的临时向量在晋升时被清理，且不动其他知识库向量")
+  void orphanTempVectorsCleanedOnPromotion() {
+    KnowledgeBaseEntity kb = knowledgeBase();
+    kb.setVectorStatus(VectorStatus.PROCESSING);
+    kb.setVectorAttemptId(id());
+    kb.setVectorJobId(id());
+    knowledgeBases.saveAndFlush(kb);
+    String currentJobId = kb.getVectorJobId();
+    String orphanJobId = id();
+    String currentVector = id();
+    String orphanVector = id();
+    String oldOfficialVector = id();
+    String otherVector = id();
+    // 其他知识库已发布的正式向量：本次晋升不得波及
+    jdbc.update("INSERT INTO vector_store (id,content,metadata) VALUES (?::uuid,'other',?::json)",
+        otherVector, mapper.writeValueAsString(Map.of("kb_id", "999999")));
+    // 旧版本正式向量：晋升时按替换语义删除
+    jdbc.update("INSERT INTO vector_store (id,content,metadata) VALUES (?::uuid,'old',?::json)",
+        oldOfficialVector, mapper.writeValueAsString(Map.of("kb_id", kb.getId().toString())));
+    // 当前任务的临时向量：必须保留并被提升为正式向量
+    jdbc.update("INSERT INTO vector_store (id,content,metadata) VALUES (?::uuid,'current',?::json)",
+        currentVector, mapper.writeValueAsString(Map.of("kb_id", "pending:" + kb.getId() + ":" + currentJobId,
+            "kb_target_id", kb.getId().toString(), "kb_vector_job_id", currentJobId)));
+    // 被强杀任务留下的孤儿临时向量：晋升时必须清掉
+    jdbc.update("INSERT INTO vector_store (id,content,metadata) VALUES (?::uuid,'orphan',?::json)",
+        orphanVector, mapper.writeValueAsString(Map.of("kb_id", "pending:" + kb.getId() + ":" + orphanJobId,
+            "kb_target_id", kb.getId().toString(), "kb_vector_job_id", orphanJobId)));
+    var service = transactional(new KnowledgeBasePersistenceService(knowledgeBases, new VectorRepository(jdbc),
+        null, mock(OwnerScope.class), null));
+
+    service.activateVectorJobAndUpdateSnapshot(kb.getId(), kb.getVectorAttemptId(), currentJobId, 1, "{}");
+
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE id = ?::uuid",
+        Long.class, orphanVector)).isZero();
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_target_id' = ?",
+        Long.class, kb.getId().toString())).isZero();
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_id' LIKE ?",
+        Long.class, "pending:" + kb.getId() + ":%")).isZero();
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE metadata->>'kb_id' = ?",
+        Long.class, kb.getId().toString())).isEqualTo(1L);
+    assertThat(jdbc.queryForObject("SELECT metadata->>'kb_id' FROM vector_store WHERE id = ?::uuid",
+        String.class, currentVector)).isEqualTo(kb.getId().toString());
+    assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM vector_store WHERE id = ?::uuid",
+        Long.class, otherVector)).isEqualTo(1L);
+    assertThat(knowledgeBases.findById(kb.getId()).orElseThrow().getVectorStatus()).isEqualTo(VectorStatus.COMPLETED);
+  }
+
+  @Test
   @DisplayName("删页重排任一步失败均回滚，成功后历史会话仍能读已删页素材")
   void deletionRollbackAndHistoricalReadPreserveAssets() {
     PracticePaperEntity paper = paper();

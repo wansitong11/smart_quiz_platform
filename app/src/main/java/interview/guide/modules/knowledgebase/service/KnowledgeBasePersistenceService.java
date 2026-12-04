@@ -108,6 +108,9 @@ public class KnowledgeBasePersistenceService {
                 "向量化任务执行权已失效");
         }
         vectorRepository.deleteByKnowledgeBaseId(knowledgeBaseId);
+        // 晋升前先清掉同一知识库下其他任务遗留的临时向量（被强杀的旧任务无法自行清理），
+        // 只保留本次任务的临时向量，避免孤儿临时行长期滞留在 vector_store。
+        vectorRepository.deleteOrphanTempVectors(knowledgeBaseId, jobId);
         int promoted = vectorRepository.promoteVectorJob(knowledgeBaseId, jobId);
         if (chunkCount <= 0 || promoted != chunkCount) {
             throw new BusinessException(ErrorCode.KNOWLEDGE_BASE_VECTORIZATION_FAILED,

@@ -149,6 +149,13 @@ public class PaperAssetService {
     return assetRepository.findByPaperIdAndAssetKeyAndStatus(paperId, assetKey, "ACTIVE");
   }
 
+  /**
+   * 任意状态读取，仅供已校验会话归属和引用的历史只读路径使用。
+   */
+  public Optional<PaperAssetEntity> findAny(Long paperId, String assetKey) {
+    return assetRepository.findByPaperIdAndAssetKey(paperId, assetKey);
+  }
+
   public byte[] download(PaperAssetEntity asset) {
     if (asset.getStorageKey() == null) {
       throw new BusinessException(ErrorCode.NOT_FOUND, "该资源没有图片");

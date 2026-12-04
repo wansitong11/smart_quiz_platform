@@ -20,6 +20,8 @@ import interview.guide.modules.practice.model.SubmitAnswerRequest;
 import interview.guide.modules.practice.model.SubmitAnswerResponse;
 import interview.guide.modules.practice.model.PaperDraftRequest;
 import interview.guide.modules.practice.model.PaperDraftConflictException;
+import interview.guide.modules.practice.model.PracticeSessionEntity;
+import interview.guide.modules.practice.port.PaperAssetPort;
 import interview.guide.modules.interview.service.InterviewHistoryService;
 import interview.guide.modules.practice.service.InterviewPersistenceService;
 import interview.guide.modules.practice.service.InterviewSessionService;
@@ -61,6 +63,7 @@ public class InterviewController {
     private final InterviewPersistenceService persistenceService;
     private final AiCostControl aiCostControl;
     private final PaperDraftService paperDraftService;
+    private final PaperAssetPort paperAssetPort;
 
     @GetMapping("/api/interview/sessions/{sessionId}/answers/draft")
     public Result<?> getPaperDraft(@PathVariable String sessionId) {
@@ -274,6 +277,29 @@ public class InterviewController {
     public Result<InterviewDetailDTO> getInterviewDetail(@PathVariable String sessionId) {
         InterviewDetailDTO detail = historyService.getInterviewDetail(sessionId);
         return Result.success(detail);
+    }
+
+    /**
+     * 历史会话的素材只读入口：先校验会话归属和 paper_json 引用，再允许读取任意状态素材。
+     */
+    @GetMapping("/api/interview/sessions/{sessionId}/assets/{assetKey}")
+    public ResponseEntity<byte[]> getSessionAsset(@PathVariable String sessionId,
+                                                  @PathVariable String assetKey) {
+        PracticeSessionEntity session = persistenceService.findBySessionId(sessionId)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "答题记录不存在或无权访问"));
+        String paperJson = session.getPaperJson();
+        if (paperJson == null || !paperJson.contains("\"" + assetKey + "\"")) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "资源不存在或无权访问");
+        }
+        Long paperId = session.getResumeId();
+        if (paperId == null) {
+            throw new BusinessException(ErrorCode.NOT_FOUND, "资源不存在或无权访问");
+        }
+        PaperAssetPort.Asset asset = paperAssetPort.findForRead(paperId, assetKey)
+            .orElseThrow(() -> new BusinessException(ErrorCode.NOT_FOUND, "资源不存在或无权访问"));
+        return ResponseEntity.ok()
+            .contentType(MediaType.IMAGE_JPEG)
+            .body(asset.bytes());
     }
     
     /**

@@ -26,22 +26,24 @@ public class PaperExtractionAvailability {
   /**
    * 核对结论。{@code session} 在 {@link AnalysisAvailability#AVAILABLE} 与
    * {@link AnalysisAvailability#LEGACY_UNVERIFIED} 下为通过核对的会话，其余为 null；
-   * {@code manualReviewReason} 仅在历史试卷核对不通过时非空（固定提示人工核对且不自动重跑）。
+   * {@code manualReviewReason} 仅在历史试卷核对不通过时非空（固定提示人工核对且不自动重跑）；
+   * {@code paperContentRevision} 为会话冻结的试卷版本，供开始作答入口与当前版本比对。
    */
   public record ReviewOutcome(AnalysisAvailability availability, String manualReviewReason,
-      PracticeSessionEntity session) {
+      PracticeSessionEntity session, Long paperContentRevision) {
     static ReviewOutcome usable(AnalysisAvailability availability, PracticeSessionEntity session) {
-      return new ReviewOutcome(availability, null, session);
+      return new ReviewOutcome(availability, null, session,
+          session == null ? null : session.getPaperContentRevision());
     }
 
     static ReviewOutcome manualReview() {
-      return new ReviewOutcome(AnalysisAvailability.MANUAL_REVIEW_REQUIRED, null, null);
+      return new ReviewOutcome(AnalysisAvailability.MANUAL_REVIEW_REQUIRED, null, null, null);
     }
 
     /** 历史已完成试卷核对不通过：提示人工核对，系统不会自动重跑。 */
     static ReviewOutcome legacyManualReview() {
       return new ReviewOutcome(AnalysisAvailability.MANUAL_REVIEW_REQUIRED,
-          LEGACY_MANUAL_REVIEW_MESSAGE, null);
+          LEGACY_MANUAL_REVIEW_MESSAGE, null, null);
     }
   }
 

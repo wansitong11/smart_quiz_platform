@@ -10,7 +10,6 @@ import {
 } from '../components/QuestionAnswerInput';
 import type { InterviewQuestion, PaperDraftSnapshot, PaperTree } from '../types/interview';
 import { summarizeCategories, summarizePaperScore } from '../utils/paperScore';
-import { manualReviewMessage } from '../components/paper-analysis/paperAnalysisAvailability';
 
 export type PaperAnalysisStage =
   | 'upload'
@@ -150,10 +149,12 @@ export function usePaperAnalysis() {
       return;
     }
     if (detail.analysisStatus === 'FAILED' || detail.analysisStatus === 'COMPLETED') {
-      setError(detail.analysisError
-        || (detail.analysisAvailability === 'MANUAL_REVIEW_REQUIRED'
-          ? manualReviewMessage(detail)
-          : '当前切题结果不可用，请先核对'));
+      // 人工核对提示由就绪面板卡片单独展示，不再重复塞进顶栏 error，避免同一文案渲染两遍。
+      if (detail.analysisAvailability === 'MANUAL_REVIEW_REQUIRED') {
+        setError('');
+      } else {
+        setError(detail.analysisError || '当前切题结果不可用，请先核对');
+      }
       setStage('ready');
     } else {
       setStage('extracting');

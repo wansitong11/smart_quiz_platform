@@ -93,7 +93,7 @@ class PaperAttemptServiceTest {
           session == null
               ? AnalysisAvailability.MANUAL_REVIEW_REQUIRED
               : AnalysisAvailability.AVAILABLE,
-          null, session);
+          null, session, session == null ? null : session.getPaperContentRevision());
     });
     when(redisService.executeWithLock(anyString(), anyLong(), any(), any()))
         .thenAnswer(invocation -> {

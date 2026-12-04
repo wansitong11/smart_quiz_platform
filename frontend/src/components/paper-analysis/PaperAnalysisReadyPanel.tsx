@@ -14,20 +14,32 @@ export function PaperAnalysisReadyPanel({ detail, onStart, onReanalyze }: {
   const reviewState = resolvePaperReviewState(detail ?? null);
 
   // 需要人工核对：不展示“已识别 0 道题 / 0 分”的零题统计，也不提供开始作答，只提示人工核对。
+  // 历史已完成试卷（后端带固定核对原因）不提供重切入口；当前试卷核对不通过时保留“重新切题”。
   if (reviewState === 'manual-review') {
+    const isLegacy = Boolean(detail?.manualReviewReason && detail.manualReviewReason.trim());
     return (
       <div className="space-y-6">
         <div className="bg-white dark:bg-slate-800 rounded-2xl p-6">
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="font-semibold text-slate-800 dark:text-slate-200 mb-2">
-                {detail?.filename || '试卷 / 练习材料'}
-              </p>
-              <p className="text-sm text-amber-700 dark:text-amber-300">
-                {manualReviewMessage(detail ?? null)}
-              </p>
+          <div className="flex items-start justify-between gap-4 flex-wrap">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="w-5 h-5 text-amber-500 flex-shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-slate-800 dark:text-slate-200 mb-2">
+                  {detail?.filename || '试卷 / 练习材料'}
+                </p>
+                <p className="text-sm text-amber-700 dark:text-amber-300">
+                  {manualReviewMessage(detail ?? null)}
+                </p>
+              </div>
             </div>
+            {!isLegacy && (
+              <button
+                onClick={onReanalyze}
+                className="px-4 py-2 border border-slate-200 dark:border-slate-600 rounded-lg text-sm text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors"
+              >
+                重新切题
+              </button>
+            )}
           </div>
         </div>
       </div>

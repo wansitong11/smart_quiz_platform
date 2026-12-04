@@ -10,6 +10,7 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.modules.auth.security.OwnerScope;
 import interview.guide.infrastructure.redis.RedisService;
+import interview.guide.modules.resume.model.AnalysisAvailability;
 import interview.guide.modules.practice.model.InterviewQuestionDTO;
 import interview.guide.modules.practice.model.InterviewSessionDTO;
 import interview.guide.modules.practice.model.PaperTree;
@@ -98,11 +99,17 @@ public class PaperAttemptService {
                 paper.getContentRevision(), paper.getAnalysisTaskId()
             );
         }
-        requireCurrentExtraction(paper, sessions);
-        resumable = findResumableSession(sessions, paper, answered, false);
-        if (resumable != null) {
-            interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
-            return new AttemptPlan(interviewSessionService.getSession(resumable.getSessionId()),
+        // 未作答会话里先核对可用性：历史已完成试卷（analysis_task_id 为空）只有唯一一条
+        // 无任务 PAPER 会话且核对全部通过时，直接复用该会话开始作答，不进入结构构建、
+        // 不自动重切、不回填任务身份；核对不通过一律提示人工核对，绝不新建会话。
+        PaperExtractionAvailability.ReviewOutcome outcome = requireCurrentExtraction(paper, sessions);
+        if (outcome.availability() == AnalysisAvailability.LEGACY_UNVERIFIED
+            && outcome.session() != null) {
+            interviewSessionService.markPaperAttemptStarted(outcome.session().getSessionId());
+            log.info("复用历史试卷原会话作答: paperId={}, sessionId={}",
+                paperId, outcome.session().getSessionId());
+            return new AttemptPlan(
+                interviewSessionService.getSession(outcome.session().getSessionId()),
                 paper.getContentRevision(), paper.getAnalysisTaskId());
         }
         return new AttemptPlan(null, paper.getContentRevision(), paper.getAnalysisTaskId());
@@ -177,12 +184,23 @@ public class PaperAttemptService {
             interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
             return interviewSessionService.getSession(resumable.getSessionId());
         }
-        PracticeSessionEntity template = requireCurrentExtraction(paper, sessions);
-        resumable = findResumableSession(sessions, paper, answered, false);
-        if (resumable != null) {
-            interviewSessionService.markPaperAttemptStarted(resumable.getSessionId());
-            return interviewSessionService.getSession(resumable.getSessionId());
+        // 结构构建后二次核对：legacy 唯一事实来源是核对结论，核对通过直接复用原会话，
+        // 禁止进入下面的新建分支（新建第二条无任务会话会把历史试卷永久降级为人工核对）。
+        PaperExtractionAvailability.ReviewOutcome outcome = requireCurrentExtraction(paper, sessions);
+        if (outcome.availability() == AnalysisAvailability.LEGACY_UNVERIFIED
+            && outcome.session() != null) {
+            interviewSessionService.markPaperAttemptStarted(outcome.session().getSessionId());
+            log.info("复用历史试卷原会话作答: paperId={}, sessionId={}",
+                paperId, outcome.session().getSessionId());
+            return interviewSessionService.getSession(outcome.session().getSessionId());
         }
+        // 新建会话只能从有切题任务身份的历史记录重建；analysis_task_id 为空的历史试卷
+        // 到这里必然是核对不通过（已在 requireCurrentExtraction 抛出人工核对提示），硬拒绝新建。
+        if (paper.getAnalysisTaskId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST,
+                "该历史试卷需要人工核对，系统不会自动重跑");
+        }
+        PracticeSessionEntity template = outcome.session();
 
         // 新一次作答必须从当前试卷结构重建，不能沿用上一场的 PaperTree。
         // 否则内容更新后会出现“旧题目树 + 新内容版本号”，绕过后续版本校验。
@@ -219,6 +237,12 @@ public class PaperAttemptService {
         if (paperId == null) {
             throw new BusinessException(ErrorCode.BAD_REQUEST, "这次练习不是来自上传的试卷，无法再练一遍");
         }
+        // 历史已完成试卷（analysis_task_id 为空）不支持再练：再练会新建会话，
+        // 使该试卷出现两条无任务会话并被永久降级为人工核对。
+        PracticePaperEntity paper = requirePaper(paperId);
+        if (paper.getAnalysisTaskId() == null) {
+            throw new BusinessException(ErrorCode.BAD_REQUEST, "历史试卷不支持再练，请先人工核对");
+        }
         return startAttempt(paperId);
     }
 
@@ -251,11 +275,19 @@ public class PaperAttemptService {
         return paper;
     }
 
-    private PracticeSessionEntity requireCurrentExtraction(PracticePaperEntity paper,
-                                                           List<PracticeSessionEntity> sessions) {
+    private PaperExtractionAvailability.ReviewOutcome requireCurrentExtraction(
+        PracticePaperEntity paper, List<PracticeSessionEntity> sessions) {
         assertPaperReadyForAttempt(paper);
-        if (sessions.isEmpty()) {
+        boolean legacy = paper.getAnalysisTaskId() == null;
+        if (sessions.isEmpty() && !legacy) {
             throw new BusinessException(ErrorCode.PAPER_NO_QUESTION_FOUND, "该材料还没有切题结果，请先完成切题");
+        }
+        if (legacy && sessions.stream()
+            .filter(session -> SOURCE_TYPE_PAPER.equals(session.getSourceType())
+                && session.getAnalysisTaskId() == null)
+            .anyMatch(session -> !Objects.equals(session.getPaperContentRevision(), paper.getContentRevision()))) {
+            // legacy 会话冻结版本与当前卷不一致：不复用、不新建，明确提示版本已变更。
+            throw new BusinessException(ErrorCode.PAPER_CONTENT_CHANGED, "该历史试卷版本已变更");
         }
         PaperExtractionAvailability.ReviewOutcome outcome = extractionAvailability.review(
             paper, sessions, resumePersistenceService.findAnalysesByResumeId(paper.getId()));
@@ -265,7 +297,12 @@ public class PaperAttemptService {
                 ? outcome.manualReviewReason() : "当前切题结果不完整，请人工核对";
             throw new BusinessException(ErrorCode.BAD_REQUEST, reason);
         }
-        return outcome.session();
+        // 会话冻结版本与当前卷不一致时：不复用、不新建，提示版本已变更。
+        // 核对内部已要求版本一致，这里再挡一道，覆盖核对与开始之间内容被更新的窗口。
+        if (!Objects.equals(outcome.paperContentRevision(), paper.getContentRevision())) {
+            throw new BusinessException(ErrorCode.PAPER_CONTENT_CHANGED, "该历史试卷版本已变更");
+        }
+        return outcome;
     }
 
     private List<PracticeSessionEntity> paperSessions(Long paperId) {

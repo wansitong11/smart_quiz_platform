@@ -5,6 +5,7 @@ import {
   manualReviewMessage,
   resolvePaperReviewState,
   LEGACY_MANUAL_REVIEW_FALLBACK_MESSAGE,
+  CURRENT_PAPER_MANUAL_REVIEW_FALLBACK_MESSAGE,
 } from './paperAnalysisAvailability.ts';
 
 const base = {
@@ -45,13 +46,32 @@ test('人工核对时不显示零题，只提供核对提示', () => {
   }), '该历史试卷的切题记录需要人工核对，系统不会自动重跑');
 });
 
-test('人工核对缺少后端原因时回退到固定文案', () => {
+test('历史试卷人工核对带后端固定原因，原样透出', () => {
+  assert.equal(manualReviewMessage({
+    ...base,
+    analysisAvailability: 'MANUAL_REVIEW_REQUIRED',
+    manualReviewReason: LEGACY_MANUAL_REVIEW_FALLBACK_MESSAGE,
+  }), LEGACY_MANUAL_REVIEW_FALLBACK_MESSAGE);
+});
+
+test('当前试卷人工核对缺少后端原因时不冒充历史试卷', () => {
+  // 后端只对历史已完成试卷透出固定原因；reason 为空说明是当前试卷核对不通过。
   assert.equal(manualReviewMessage({
     ...base,
     analysisAvailability: 'MANUAL_REVIEW_REQUIRED',
     manualReviewReason: null,
-  }), LEGACY_MANUAL_REVIEW_FALLBACK_MESSAGE);
+  }), CURRENT_PAPER_MANUAL_REVIEW_FALLBACK_MESSAGE);
   assert.equal(manualReviewMessage(null), LEGACY_MANUAL_REVIEW_FALLBACK_MESSAGE);
+});
+
+test('人工核对但有同版本已答未交卷会话时仍可续答，不被遮挡', () => {
+  assert.equal(resolvePaperReviewState({
+    ...base,
+    currentAnalysisSessionId: 'resumable-session',
+    canStartPractice: true,
+    analysisAvailability: 'MANUAL_REVIEW_REQUIRED',
+    manualReviewReason: '该历史试卷的切题记录需要人工核对，系统不会自动重跑',
+  }), 'usable');
 });
 
 test('切题未完成时不提前下人工核对结论', () => {

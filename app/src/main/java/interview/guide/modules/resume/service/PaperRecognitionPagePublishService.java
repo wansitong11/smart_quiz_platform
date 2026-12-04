@@ -157,16 +157,30 @@ public class PaperRecognitionPagePublishService {
       return false;
     }
     for (String key : expectedKeys) {
-      int updated = jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'PUBLISHED' "
+      Long publishEpoch = jdbc.queryForObject("SELECT upload_epoch FROM paper_recognition_object_candidates "
+              + "WHERE object_key = ? AND state = 'UPLOADED' AND verified = TRUE FOR UPDATE",
+          Long.class, key);
+      int updated = jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'PUBLISHING' "
               + "WHERE object_key = ? AND paper_id = ? AND recognition_task_id = ? "
               + "AND recognition_attempt_id = ? AND owner_id = ? AND page_no = ? "
-              + "AND page_attempt_id = ? AND state = 'UPLOADED' AND verified = TRUE",
-          key, paperId, taskId, attemptId, ownerId, pageNo, pageAttemptId);
+              + "AND page_attempt_id = ? AND upload_epoch = ? "
+              + "AND state = 'UPLOADED' AND verified = TRUE",
+          key, paperId, taskId, attemptId, ownerId, pageNo, pageAttemptId, publishEpoch);
       if (updated != 1) {
         throw new BusinessException(ErrorCode.BAD_REQUEST, "识别素材发布状态已变化");
       }
     }
     assets.saveAll(prepared);
+    for (String key : expectedKeys) {
+      int updated = jdbc.update("UPDATE paper_recognition_object_candidates SET state = 'PUBLISHED' "
+              + "WHERE object_key = ? AND paper_id = ? AND recognition_task_id = ? "
+              + "AND recognition_attempt_id = ? AND owner_id = ? AND page_no = ? "
+              + "AND page_attempt_id = ? AND state = 'PUBLISHING' AND verified = TRUE",
+          key, paperId, taskId, attemptId, ownerId, pageNo, pageAttemptId);
+      if (updated != 1) {
+        throw new BusinessException(ErrorCode.BAD_REQUEST, "识别素材发布状态已变化");
+      }
+    }
     papers.incrementContentRevision(paperId, now);
     return true;
   }

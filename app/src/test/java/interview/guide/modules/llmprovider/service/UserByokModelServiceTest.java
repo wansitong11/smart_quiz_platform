@@ -42,6 +42,9 @@ class UserByokModelServiceTest {
   /** 长度刻意超过 6 位，避免撞上"短 Key 全掩"分支而测不到首尾保留逻辑。 */
   private static final String PLAIN_API_KEY = "sk-test-key-abc9f0e12345";
 
+  /** 文字槽位的 Key，用于和识图槽位区分，便于断言复用的是哪一份。 */
+  private static final String TEXT_PLAIN_API_KEY = "sk-***";
+
   @Mock
   private UserAiModelConfigRepository configRepository;
   @Mock
@@ -442,6 +445,77 @@ class UserByokModelServiceTest {
           new TestUserModelRequest("kimi", "kimi-k3", null, null)))
           .isInstanceOf(BusinessException.class)
           .hasMessageContaining("切换厂商时请重新填写 API Key");
+      assertThat(probe.invocations).isEmpty();
+    }
+
+    @Test
+    @DisplayName("同厂商只改模型名且不填 Key 时，解密已存 Key 探测新模型")
+    void sameVendorModelRenameWithoutKeyDecryptsStoredKey() {
+      when(configRepository.findByUserIdAndModality(USER_ID, UserAiModelConfigEntity.TEXT))
+          .thenReturn(Optional.of(savedEntity(
+              UserAiModelConfigEntity.TEXT, "dashscope", "qwen3.8-flash", PLAIN_API_KEY, true)));
+
+      ProviderTestResult result = service.testMyModel(USER_ID, "TEXT",
+          new TestUserModelRequest("dashscope", "qwen3.7-plus", null, null));
+
+      assertThat(result.success()).isTrue();
+      assertThat(result.model()).isEqualTo("qwen3.7-plus");
+      assertThat(probe.invocations).hasSize(1);
+      RecordingProbe.Invocation invocation = probe.invocations.get(0);
+      assertThat(invocation.apiKey()).isEqualTo(PLAIN_API_KEY);
+      assertThat(invocation.body()).containsEntry("model", "qwen3.7-plus");
+    }
+
+    @Test
+    @DisplayName("只传新 apiKey 时沿用已保存厂商与模型名，并用新 Key 探测")
+    void draftApiKeyOnlyUsesSavedVendorAndModel() {
+      when(configRepository.findByUserIdAndModality(USER_ID, UserAiModelConfigEntity.TEXT))
+          .thenReturn(Optional.of(savedEntity(
+              UserAiModelConfigEntity.TEXT, "dashscope", "qwen3.8-flash", PLAIN_API_KEY, true)));
+
+      String newApiKey = "sk-***";
+      ProviderTestResult result = service.testMyModel(USER_ID, "TEXT",
+          new TestUserModelRequest(null, null, newApiKey, null));
+
+      assertThat(result.success()).isTrue();
+      assertThat(result.model()).isEqualTo("qwen3.8-flash");
+      RecordingProbe.Invocation invocation = probe.invocations.get(0);
+      assertThat(invocation.apiKey()).isEqualTo(newApiKey);
+      assertThat(invocation.targetUrl())
+          .isEqualTo("https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions");
+      assertThat(invocation.apiKey()).isNotEqualTo(PLAIN_API_KEY);
+    }
+
+    @Test
+    @DisplayName("只勾 reuseTextKey 时按同厂商复用文字 Key 探测")
+    void reuseTextKeyOnlyDraftIsHonoured() {
+      when(configRepository.findByUserIdAndModality(USER_ID, UserAiModelConfigEntity.VISION))
+          .thenReturn(Optional.of(savedEntity(
+              UserAiModelConfigEntity.VISION, "kimi", "kimi-k3", PLAIN_API_KEY, true)));
+      when(configRepository.findByUserIdAndModality(USER_ID, UserAiModelConfigEntity.TEXT))
+          .thenReturn(Optional.of(savedEntity(
+              UserAiModelConfigEntity.TEXT, "kimi", "kimi-k3", TEXT_PLAIN_API_KEY, true)));
+
+      ProviderTestResult result = service.testMyModel(USER_ID, "VISION",
+          new TestUserModelRequest(null, null, null, true));
+
+      assertThat(result.success()).isTrue();
+      RecordingProbe.Invocation invocation = probe.invocations.get(0);
+      assertThat(invocation.apiKey()).isEqualTo(TEXT_PLAIN_API_KEY);
+      assertThat(invocation.apiKey()).isNotEqualTo(PLAIN_API_KEY);
+      assertThat(invocation.body()).containsEntry("model", "kimi-k3");
+    }
+
+    @Test
+    @DisplayName("草稿缺厂商与模型名且无已保存配置时给出明确提示")
+    void draftWithoutSavedConfigRequiresVendorAndModel() {
+      when(configRepository.findByUserIdAndModality(USER_ID, UserAiModelConfigEntity.TEXT))
+          .thenReturn(Optional.empty());
+
+      assertThatThrownBy(() -> service.testMyModel(USER_ID, "TEXT",
+          new TestUserModelRequest(null, null, PLAIN_API_KEY, null)))
+          .isInstanceOf(BusinessException.class)
+          .hasMessageContaining("请填写厂商编码");
       assertThat(probe.invocations).isEmpty();
     }
 

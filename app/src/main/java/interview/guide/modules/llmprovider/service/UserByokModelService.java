@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.http.client.ClientHttpRequestFactoryBuilder;
@@ -290,27 +291,62 @@ public class UserByokModelService {
     entity.setApiKeyCiphertext(material.existingCiphertext());
   }
 
+  /**
+   * 连通性测试必须拿到明文 Key：本次新填 / 复用文字 Key 直接用明文，
+   * 同厂商沿用旧配置时解密已存密文，不能因为"没有新 Key"就拒绝测试。
+   */
+  private String decryptOrPlain(KeyMaterial material) {
+    if (material.hasPlainKey()) {
+      return material.plainApiKey();
+    }
+    return encryptionService.decrypt(material.existingNonce(), material.existingCiphertext());
+  }
+
+  private String decryptApiKey(UserAiModelConfigEntity config) {
+    return encryptionService.decrypt(config.getApiKeyNonce(), config.getApiKeyCiphertext());
+  }
+
   private ResolvedTestTarget resolveTestTarget(
       Long userId, String modality, TestUserModelRequest request) {
-    boolean draftProvided = request != null
-        && (trimOrNull(request.vendorCode()) != null || trimOrNull(request.modelName()) != null);
+    // 只传 apiKey 或只勾 reuseTextKey 也算草稿，否则会被静默忽略而去测旧 Key
+    String draftVendorCode = request == null ? null : trimOrNull(request.vendorCode());
+    String draftModelName = request == null ? null : trimOrNull(request.modelName());
+    String draftApiKey = request == null ? null : trimOrNull(request.apiKey());
+    boolean reuseTextKey = request != null && Boolean.TRUE.equals(request.reuseTextKey());
+    boolean draftProvided = draftVendorCode != null || draftModelName != null
+        || draftApiKey != null || reuseTextKey;
+
+    // 草稿允许留空厂商与模型名，两种情况都要先读已保存配置做回退
+    Optional<UserAiModelConfigEntity> saved =
+        configRepository.findByUserIdAndModality(userId, modality);
     if (!draftProvided) {
-      UserAiModelConfigEntity saved = configRepository
-          .findByUserIdAndModality(userId, modality)
-          .orElseThrow(() -> new BusinessException(ErrorCode.BAD_REQUEST,
-              "请先保存该模态的模型配置后再测试"));
-      VendorPreset vendor = vendorCatalog.requireVendor(saved.getVendorCode());
-      String plainApiKey = encryptionService.decrypt(
-          saved.getApiKeyNonce(), saved.getApiKeyCiphertext());
-      return new ResolvedTestTarget(vendor, saved.getModelName(), plainApiKey);
+      UserAiModelConfigEntity stored = saved.orElseThrow(() ->
+          new BusinessException(ErrorCode.BAD_REQUEST, "请先保存该模态的模型配置后再测试"));
+      return new ResolvedTestTarget(
+          vendorCatalog.requireVendor(stored.getVendorCode()),
+          stored.getModelName(),
+          decryptApiKey(stored));
     }
 
-    VendorPreset vendor = requireVendorForModality(request.vendorCode(), modality);
-    String modelName = requireModelName(request.modelName());
-    String plainApiKey = resolveKeyMaterial(
-        userId, modality, vendor, request.apiKey(), Boolean.TRUE.equals(request.reuseTextKey()))
-        .requirePlainApiKey();
+    VendorPreset vendor = requireVendorForModality(
+        draftVendorCode != null ? draftVendorCode : requiredSavedVendorCode(saved), modality);
+    String modelName = requireModelName(
+        draftModelName != null ? draftModelName : requiredSavedModelName(saved));
+    String plainApiKey = decryptOrPlain(resolveKeyMaterial(
+        userId, modality, vendor, draftApiKey, reuseTextKey));
     return new ResolvedTestTarget(vendor, modelName, plainApiKey);
+  }
+
+  private String requiredSavedVendorCode(Optional<UserAiModelConfigEntity> saved) {
+    return saved.map(UserAiModelConfigEntity::getVendorCode).orElseGet(() -> {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写厂商编码");
+    });
+  }
+
+  private String requiredSavedModelName(Optional<UserAiModelConfigEntity> saved) {
+    return saved.map(UserAiModelConfigEntity::getModelName).orElseGet(() -> {
+      throw new BusinessException(ErrorCode.BAD_REQUEST, "请填写模型名");
+    });
   }
 
   // ===== DTO 组装 =====
@@ -390,13 +426,6 @@ public class UserByokModelService {
       return plainApiKey != null;
     }
 
-    String requirePlainApiKey() {
-      if (plainApiKey == null) {
-        throw new BusinessException(ErrorCode.PROVIDER_CONFIG_READ_FAILED,
-            "无法取得待测模型的 API Key");
-      }
-      return plainApiKey;
-    }
   }
 
   private record ResolvedTestTarget(VendorPreset vendor, String modelName, String plainApiKey) {

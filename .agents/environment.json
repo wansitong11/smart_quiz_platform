@@ -1,0 +1,4 @@
+{
+  "install": "corepack enable && cd frontend && pnpm install --frozen-lockfile && cd .. && (./gradlew :app:compileJava --no-daemon --console=plain || true)",
+  "terminals": []
+}

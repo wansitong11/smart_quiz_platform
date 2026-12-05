@@ -44,7 +44,8 @@ GEMINI.md
 .playwright-mcp/
 frontend/test-results/
 frontend/playwright-report/
-/.agents
+/.agents/*
+!/.agents/environment.json
 skills-lock.json
 
 # JVM 崩溃/内存分析产物（体积可达几百 MB，绝不入库）

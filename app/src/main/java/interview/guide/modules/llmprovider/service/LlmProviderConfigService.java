@@ -15,6 +15,7 @@ import interview.guide.modules.llmprovider.dto.ProviderTestResult;
 import interview.guide.modules.llmprovider.dto.TtsConfigDTO;
 import interview.guide.modules.llmprovider.dto.TtsConfigRequest;
 import interview.guide.modules.llmprovider.dto.UpdateProviderRequest;
+import interview.guide.modules.llmprovider.dto.UserByokModelDtos.PlatformFallbackDTO;
 import interview.guide.modules.llmprovider.model.LlmGlobalSettingEntity;
 import interview.guide.modules.llmprovider.model.LlmProviderEntity;
 import interview.guide.modules.llmprovider.repository.LlmGlobalSettingRepository;
@@ -326,6 +327,43 @@ public class LlmProviderConfigService {
   }
 
   // ===== Write operations (write lock) =====
+
+  /**
+   * 平台兜底总开关读取。非数据库（legacy yml）构造下没有全局设置行，按"允许兜底"返回。
+   */
+  public PlatformFallbackDTO getPlatformFallback() {
+    rwLock.readLock().lock();
+    try {
+      if (!isDatabaseBacked()) {
+        return new PlatformFallbackDTO(true);
+      }
+      return new PlatformFallbackDTO(getGlobalSettingOrThrow().isAllowPlatformFallback());
+    } finally {
+      rwLock.readLock().unlock();
+    }
+  }
+
+  /**
+   * 平台兜底总开关写入。legacy yml 构造下无处落库，必须显式报错而不是静默丢弃。
+   */
+  @Transactional
+  public PlatformFallbackDTO updatePlatformFallback(PlatformFallbackDTO request) {
+    rwLock.writeLock().lock();
+    try {
+      if (!isDatabaseBacked()) {
+        throw new BusinessException(ErrorCode.PROVIDER_CONFIG_WRITE_FAILED,
+            "当前为 yml 配置模式，平台兜底开关无法写入，请先启用数据库存储 Provider 配置");
+      }
+      LlmGlobalSettingEntity setting = getGlobalSettingOrThrow();
+      setting.setAllowPlatformFallback(request.allowPlatformFallback());
+      globalSettingRepository.save(setting);
+      log.info("Updated platform fallback switch: allowPlatformFallback={}",
+          request.allowPlatformFallback());
+      return new PlatformFallbackDTO(setting.isAllowPlatformFallback());
+    } finally {
+      rwLock.writeLock().unlock();
+    }
+  }
 
   @Transactional
   public void createProvider(CreateProviderRequest request) {

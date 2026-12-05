@@ -11,6 +11,7 @@ import interview.guide.modules.llmprovider.dto.ProviderTestResult;
 import interview.guide.modules.llmprovider.dto.TtsConfigDTO;
 import interview.guide.modules.llmprovider.dto.TtsConfigRequest;
 import interview.guide.modules.llmprovider.dto.UpdateProviderRequest;
+import interview.guide.modules.llmprovider.dto.UserByokModelDtos.PlatformFallbackDTO;
 import interview.guide.modules.llmprovider.service.LlmProviderConfigService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -147,5 +148,20 @@ public class LlmProviderController {
   @RateLimit(dimension = RateLimit.Dimension.GLOBAL, count = 10)
   public Result<ProviderTestResult> testAsrConfig() {
     return Result.success(configService.testAsrConfig());
+  }
+
+  // ===== 用户自配模型的平台兜底总开关 =====
+
+  @GetMapping("/platform-fallback")
+  @RateLimit(dimension = RateLimit.Dimension.GLOBAL, count = 30)
+  public Result<PlatformFallbackDTO> getPlatformFallback() {
+    return Result.success(configService.getPlatformFallback());
+  }
+
+  @PutMapping("/platform-fallback")
+  @RateLimit(dimension = RateLimit.Dimension.GLOBAL, count = 5)
+  public Result<PlatformFallbackDTO> updatePlatformFallback(
+      @RequestBody PlatformFallbackDTO request) {
+    return Result.success(configService.updatePlatformFallback(request));
   }
 }

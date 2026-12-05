@@ -3,6 +3,7 @@ package interview.guide.modules.llmprovider.controller;
 import interview.guide.common.result.Result;
 import interview.guide.modules.llmprovider.dto.DefaultProviderDTO;
 import interview.guide.modules.llmprovider.dto.ProviderDTO;
+import interview.guide.modules.llmprovider.dto.UserByokModelDtos.PlatformFallbackDTO;
 import interview.guide.modules.llmprovider.service.LlmProviderConfigService;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -64,5 +67,31 @@ class LlmProviderControllerTest {
 
         assertEquals(200, result.getCode());
         verify(configService).deleteProvider("lmstudio");
+    }
+
+    @Test
+    @DisplayName("读取平台兜底开关返回当前状态")
+    void getPlatformFallbackReturnsCurrentState() {
+        when(configService.getPlatformFallback())
+            .thenReturn(new PlatformFallbackDTO(false));
+
+        Result<PlatformFallbackDTO> result = controller.getPlatformFallback();
+
+        assertEquals(200, result.getCode());
+        assertFalse(result.getData().allowPlatformFallback());
+    }
+
+    @Test
+    @DisplayName("写入平台兜底开关后返回最新状态")
+    void updatePlatformFallbackReturnsLatestState() {
+        when(configService.updatePlatformFallback(new PlatformFallbackDTO(true)))
+            .thenReturn(new PlatformFallbackDTO(true));
+
+        Result<PlatformFallbackDTO> result =
+            controller.updatePlatformFallback(new PlatformFallbackDTO(true));
+
+        assertEquals(200, result.getCode());
+        assertTrue(result.getData().allowPlatformFallback());
+        verify(configService).updatePlatformFallback(new PlatformFallbackDTO(true));
     }
 }

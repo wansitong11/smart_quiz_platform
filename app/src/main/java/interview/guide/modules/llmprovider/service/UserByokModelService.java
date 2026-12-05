@@ -61,9 +61,22 @@ public class UserByokModelService {
   private final UserVendorCatalog vendorCatalog;
   private final ChatCompletionProbe probe;
 
-  /** 包级构造器同时供单测注入探针，校验测试请求体而不发真网请求。 */
+  /**
+   * Spring 只认这个构造器：探针固定用真实 HTTP 实现，容器里没有探针 Bean，
+   * 不能把探针做成注入参数，否则启动时找不到 Bean 直接失败。
+   */
   @Autowired
   public UserByokModelService(
+      UserAiModelConfigRepository configRepository,
+      LlmGlobalSettingRepository globalSettingRepository,
+      ApiKeyEncryptionService encryptionService,
+      UserVendorCatalog vendorCatalog) {
+    this(configRepository, globalSettingRepository, encryptionService, vendorCatalog,
+        HttpChatCompletionProbe.INSTANCE);
+  }
+
+  /** 包级构造器：单测注入探针，校验测试请求体而不真的发出网络请求。 */
+  UserByokModelService(
       UserAiModelConfigRepository configRepository,
       LlmGlobalSettingRepository globalSettingRepository,
       ApiKeyEncryptionService encryptionService,
@@ -80,11 +93,6 @@ public class UserByokModelService {
   interface ChatCompletionProbe {
     String send(String targetUrl, String plainApiKey, Map<String, Object> requestBody)
         throws Exception;
-
-    /** 真实 HTTP 实现，见 {@link HttpChatCompletionProbe}。 */
-    static ChatCompletionProbe http() {
-      return HttpChatCompletionProbe.INSTANCE;
-    }
   }
 
   @Transactional(readOnly = true)

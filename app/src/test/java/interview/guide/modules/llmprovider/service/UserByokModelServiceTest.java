@@ -28,9 +28,9 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -492,6 +492,49 @@ class UserByokModelServiceTest {
     assertThat(png[0]).isEqualTo((byte) 0x89);
     assertThat(new String(png, 1, 3, java.nio.charset.StandardCharsets.US_ASCII))
         .isEqualTo("PNG");
+  }
+
+  /**
+   * 回归保护：连通性测试的探针不能做成注入参数，否则容器里没有对应 Bean，应用启动直接失败。
+   */
+  @Nested
+  @DisplayName("Spring 装配")
+  class SpringWiring {
+
+    @Test
+    @DisplayName("容器里没有探针 Bean 时也能正常装配并查询")
+    void assemblesWithoutProbeBean() {
+      try (var context = new org.springframework.context.annotation
+          .AnnotationConfigApplicationContext(WiringConfiguration.class)) {
+        UserByokModelService wired = context.getBean(UserByokModelService.class);
+
+        assertThat(wired).isNotNull();
+        assertThat(wired.getMyModels(1L)).isNotNull();
+      }
+    }
+
+    @org.springframework.context.annotation.Configuration(proxyBeanMethods = false)
+    @org.springframework.context.annotation.Import(
+        {UserByokModelService.class, UserVendorCatalog.class})
+    static class WiringConfiguration {
+
+      @org.springframework.context.annotation.Bean
+      UserAiModelConfigRepository userAiModelConfigRepository() {
+        UserAiModelConfigRepository repository = mock(UserAiModelConfigRepository.class);
+        when(repository.findAllByUserId(any())).thenReturn(List.of());
+        return repository;
+      }
+
+      @org.springframework.context.annotation.Bean
+      LlmGlobalSettingRepository llmGlobalSettingRepository() {
+        return mock(LlmGlobalSettingRepository.class);
+      }
+
+      @org.springframework.context.annotation.Bean
+      ApiKeyEncryptionService apiKeyEncryptionService() {
+        return mock(ApiKeyEncryptionService.class);
+      }
+    }
   }
 
   private static Object userMessageContent(Map<String, Object> body) {

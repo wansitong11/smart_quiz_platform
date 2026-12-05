@@ -7,6 +7,10 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.modules.llmprovider.dto.CreateProviderRequest;
 import interview.guide.modules.llmprovider.dto.DefaultProviderDTO;
 import interview.guide.modules.llmprovider.dto.UpdateProviderRequest;
+import interview.guide.modules.llmprovider.dto.UserByokModelDtos.PlatformFallbackDTO;
+import interview.guide.modules.llmprovider.model.LlmGlobalSettingEntity;
+import interview.guide.modules.llmprovider.repository.LlmGlobalSettingRepository;
+import interview.guide.modules.llmprovider.repository.LlmProviderRepository;
 import interview.guide.modules.voiceinterview.config.VoiceInterviewProperties;
 import interview.guide.modules.voiceinterview.service.QwenAsrService;
 import interview.guide.modules.voiceinterview.service.QwenTtsService;
@@ -434,6 +438,52 @@ class LlmProviderConfigServiceTest {
         config.setModel(model);
         config.setEmbeddingModel(embeddingModel);
         return config;
+    }
+
+    @Nested
+    @DisplayName("平台兜底总开关")
+    class PlatformFallback {
+
+        @Test
+        @DisplayName("legacy yml 模式下读取默认允许兜底")
+        void legacyReadDefaultsToAllowed() {
+            assertEquals(true, service.getPlatformFallback().allowPlatformFallback());
+        }
+
+        @Test
+        @DisplayName("legacy yml 模式下写入明确报错，不静默丢弃")
+        void legacyWriteFailsExplicitly() {
+            assertThrows(BusinessException.class,
+                () -> service.updatePlatformFallback(new PlatformFallbackDTO(false)));
+        }
+
+        @Test
+        @DisplayName("数据库模式下读写 llm_global_setting.allow_platform_fallback")
+        void databaseBackedRoundTrip() {
+            LlmGlobalSettingRepository settings = org.mockito.Mockito.mock(LlmGlobalSettingRepository.class);
+            LlmProviderRepository providers = org.mockito.Mockito.mock(LlmProviderRepository.class);
+            ApiKeyEncryptionService encryption = org.mockito.Mockito.mock(ApiKeyEncryptionService.class);
+            LlmProviderConfigService dbService = new LlmProviderConfigService(
+                properties, registry, providers, settings, encryption,
+                voiceProperties, asrService, ttsService);
+
+            LlmGlobalSettingEntity setting = LlmGlobalSettingEntity.builder()
+                .id(LlmGlobalSettingEntity.SINGLETON_ID)
+                .defaultChatProviderId("dashscope")
+                .defaultEmbeddingProviderId("dashscope")
+                .allowPlatformFallback(false)
+                .build();
+            when(settings.findById(LlmGlobalSettingEntity.SINGLETON_ID))
+                .thenReturn(java.util.Optional.of(setting));
+
+            assertEquals(false, dbService.getPlatformFallback().allowPlatformFallback());
+
+            assertEquals(true,
+                dbService.updatePlatformFallback(new PlatformFallbackDTO(true))
+                    .allowPlatformFallback());
+            verify(settings).save(setting);
+            assertEquals(true, setting.isAllowPlatformFallback());
+        }
     }
 
     @SuppressWarnings("unchecked")

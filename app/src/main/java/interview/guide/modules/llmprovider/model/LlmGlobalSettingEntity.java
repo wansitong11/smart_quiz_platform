@@ -35,6 +35,11 @@ public class LlmGlobalSettingEntity {
   @Column(name = "default_vision_provider_id", length = 64)
   private String defaultVisionProviderId;
 
+  /** 平台兜底总开关：关闭后用户未自配模型的请求直接失败，不再回落管理员配置的平台 Key。 */
+  @Column(name = "allow_platform_fallback", nullable = false)
+  @Builder.Default
+  private boolean allowPlatformFallback = true;
+
   @Column(name = "created_at", nullable = false)
   private LocalDateTime createdAt;
 

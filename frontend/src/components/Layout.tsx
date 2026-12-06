@@ -1,14 +1,16 @@
 import {Link, Outlet, useLocation, useNavigate} from 'react-router-dom';
 import {motion} from 'framer-motion';
 // Calendar 随「学习计划」模块一起下线：恢复该模块时把 Calendar 加回 import
-import {BookOpen, ChevronRight, ClipboardList, Database, FileStack, MessageSquare, Moon, Settings, ShieldCheck, Sparkles, Sun, Users,} from 'lucide-react';
+import {BookOpen, ChevronRight, ClipboardList, Database, FileStack, KeyRound, MessageSquare, Moon, Settings, ShieldCheck, Sparkles, Sun, Users,} from 'lucide-react';
 import {useTheme} from '../hooks/useTheme';
-import {useEffect, useState} from 'react';
+import {useCallback, useEffect, useState} from 'react';
 import UnifiedInterviewModal, {UnifiedInterviewConfig} from './UnifiedInterviewModal';
+import ByokGuideModal from './ByokGuideModal';
 import {ROUTES} from '../constants/routes';
 import {useAuth} from '../context/AuthContext';
 import QuotaRing from './QuotaRing';
 import {aiUsageApi, type QuotaView} from '../api/aiCost';
+import {getSidebarByokBadge, onByokConfigChanged, onByokGuide, type ByokGuideEvent} from '../utils/byokGuide';
 
 interface NavItem {
   id: string;
@@ -32,6 +34,7 @@ export default function Layout() {
   const navigate = useNavigate();
   const {user} = useAuth();
   const [quota, setQuota] = useState<QuotaView | null>(null);
+  const [byokGuideEvent, setByokGuideEvent] = useState<ByokGuideEvent | null>(null);
   const [interviewModalPreset, setInterviewModalPreset] = useState<{
     defaultMode: 'text' | 'voice';
     defaultResumeId?: number;
@@ -67,6 +70,27 @@ export default function Layout() {
       window.clearInterval(timer);
     };
   }, [currentPath, user]);
+
+  const refreshQuota = useCallback(() => {
+    aiUsageApi.quota().then(setQuota).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!user) {
+      return;
+    }
+    // 「我的模型」页内已有自己的错误提示，不再叠加全局弹窗打扰
+    const unsubscribeGuide = onByokGuide((event) => {
+      if (currentPath !== ROUTES.settingsMyModels) {
+        setByokGuideEvent(event);
+      }
+    });
+    const unsubscribeConfig = onByokConfigChanged(refreshQuota);
+    return () => {
+      unsubscribeGuide();
+      unsubscribeConfig();
+    };
+  }, [currentPath, refreshQuota, user]);
 
   const openInterviewModalWithResume = (resumeId: number) => {
     setInterviewModalPreset({
@@ -167,6 +191,8 @@ export default function Layout() {
     }
     return currentPath.startsWith(path);
   };
+
+  const byokBadge = getSidebarByokBadge(quota);
 
   return (
     <div className="flex min-h-screen bg-gradient-to-br from-slate-50 to-indigo-50 dark:from-slate-900 dark:to-slate-800">
@@ -279,6 +305,16 @@ export default function Layout() {
                   <ShieldCheck className="h-3 w-3" /> 不限额度
                 </span>
               )}
+              {byokBadge && (
+                <span className={`mt-1 inline-flex items-center gap-1 text-[10px] font-medium ${
+                  byokBadge.tone === 'emerald'
+                    ? 'text-emerald-600 dark:text-emerald-400'
+                    : 'text-amber-600 dark:text-amber-400'
+                }`}
+                >
+                  <KeyRound className="h-3 w-3" /> {byokBadge.label}
+                </span>
+              )}
             </div>
             <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" />
           </Link>
@@ -309,6 +345,16 @@ export default function Layout() {
         title={interviewModalPreset?.title || '开始模拟面试'}
         subtitle={interviewModalPreset?.subtitle || '选择面试模式和主题，快速开始'}
         startButtonText={interviewModalPreset?.startButtonText || '开始面试'}
+      />
+
+      {/* 缺 Key / 超额引导弹窗：统一把用户送到「我的模型」 */}
+      <ByokGuideModal
+        event={byokGuideEvent}
+        onClose={() => setByokGuideEvent(null)}
+        onConfigure={() => {
+          setByokGuideEvent(null);
+          navigate(ROUTES.settingsMyModels);
+        }}
       />
 
     </div>

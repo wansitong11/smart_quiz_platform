@@ -54,6 +54,8 @@ export interface EventItem {
   inputTokens: number | null;
   outputTokens: number | null;
   estimatedCost: number | null;
+  /** 计费来源：PLATFORM 平台付费，USER_BYOK 用户自付 */
+  billingSource?: 'PLATFORM' | 'USER_BYOK' | string;
 }
 
 export interface PageResult<T> {
@@ -146,6 +148,12 @@ export interface QuotaView {
   tier: 'FREE' | 'AUTHORIZED';
   unlimited: boolean;
   percent: number;
+  /** 当前文字调用是否走用户自配 Key */
+  usingByokText?: boolean;
+  /** 当前识图调用是否走用户自配 Key */
+  usingByokVision?: boolean;
+  /** 平台是否还保留免费体验兜底 */
+  allowPlatformFallback?: boolean;
 }
 
 export interface QuotaConfigView {

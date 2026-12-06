@@ -5,6 +5,7 @@ import axios, {
   InternalAxiosRequestConfig,
 } from 'axios';
 import { authToken, emitSessionExpired, emitUserRefreshed } from '../utils/authToken';
+import { emitByokGuide, isByokGuideCode } from '../utils/byokGuide';
 import type { LoginResponse } from '../types/auth';
 
 declare module 'axios' {
@@ -138,11 +139,24 @@ export function isResult(value: unknown): value is Result {
     && typeof value.message === 'string';
 }
 
+/**
+ * 把业务失败的 Result 统一转成 Error。
+ *
+ * 命中 7006/7008（额度用完 / 需先配置自有 Key）时顺带广播引导事件，
+ * 由布局层决定是否弹窗；调用方只需处理返回的 Error。
+ */
+function createResultError(result: Result, fallbackMessage = '请求失败'): Error {
+  if (isByokGuideCode(result.code)) {
+    emitByokGuide({ code: result.code, message: result.message });
+  }
+  return new Error(result.message || fallbackMessage);
+}
+
 export function getResultError(value: unknown): Error | null {
   if (!isResult(value) || value.code === SUCCESS_CODE) {
     return null;
   }
-  return new Error(value.message || '请求失败');
+  return createResultError(value);
 }
 
 function parseResultText(text: string): Result | null {
@@ -189,7 +203,7 @@ export async function resolveBlobDownload(blob: Blob): Promise<Blob> {
   }
 
   if (result.code !== SUCCESS_CODE) {
-    throw new Error(result.message || '文件下载失败');
+    throw createResultError(result, '文件下载失败');
   }
 
   throw new Error(result.message && result.message !== 'success'
@@ -203,7 +217,7 @@ async function getErrorFromResponseData(data: unknown): Promise<Error | null> {
     return null;
   }
 
-  return new Error(result.message || '请求失败');
+  return createResultError(result);
 }
 
 /**
@@ -233,7 +247,7 @@ instance.interceptors.response.use(
         return retryAfterRefresh(response.config, result.message);
       }
       // 失败：直接抛出 message
-      return Promise.reject(new Error(result.message || '请求失败'));
+      return Promise.reject(createResultError(result));
     }
     
     // 非 Result 格式，直接返回

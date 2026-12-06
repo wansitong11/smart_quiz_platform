@@ -1,5 +1,7 @@
 package interview.guide.modules.interview.listener;
 
+import interview.guide.common.ai.AiCallContextHolder;
+import interview.guide.common.ai.AiFeature;
 import interview.guide.common.async.recovery.QuestionGenRecoveryProperties;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.modules.practice.model.PracticeSessionEntity;
@@ -82,6 +84,8 @@ public class QuestionGenRecoveryScheduler {
             return;
         }
         sessionRepository.incrementQuestionGenRecoveryCount(sessionId);
-        producer.sendQuestionGenTask(sessionId);
+        AiCallContextHolder.runWith(
+            AiCallContextHolder.recoveryContext(session.getOwnerId(), AiFeature.INTERVIEW_QUESTION_GEN),
+            () -> producer.sendQuestionGenTask(sessionId));
     }
 }

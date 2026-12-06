@@ -70,6 +70,12 @@ public class LlmProviderRegistry {
   public String resolveVisionProviderIdForUser(Long userId) {
     return provider.resolveVisionProviderIdForUser(userId);
   }
+  public boolean isCurrentUserUsingByok(String modality) {
+    return provider.isCurrentUserUsingByok(modality);
+  }
+  public boolean isUserUsingByok(Long userId, String modality) {
+    return provider.isUserUsingByok(userId, modality);
+  }
   static boolean supportsEmbeddingDimensionOverride(String model) {
     return ChatClientProvider.supportsEmbeddingDimensionOverride(model);
   }

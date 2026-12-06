@@ -57,6 +57,36 @@ public final class RetryableFailureClassifier {
   }
 
   /**
+   * 模型认证 / 欠费 / 模型不存在这类配置性失败：重试不会变好，应直接落库可读文案。
+   * 429 限流、5xx、超时不在此列。
+   */
+  public static boolean isNonRetryableAiConfigFailure(Throwable error) {
+    if (error == null || isRateLimitFailure(error)) {
+      return false;
+    }
+    Throwable current = error;
+    while (current != null) {
+      if (current instanceof OpenAIServiceException service) {
+        int status = service.statusCode();
+        if (status == 401 || status == 403 || status == 404) {
+          return true;
+        }
+      }
+      String message = current.getMessage();
+      if (message != null) {
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (lower.contains("invalid api key") || lower.contains("incorrect api key")
+            || lower.contains("unauthorized") || lower.contains("insufficient balance")
+            || lower.contains("quota exhausted") || lower.contains("model not found")) {
+          return true;
+        }
+      }
+      current = nextCause(current);
+    }
+    return false;
+  }
+
+  /**
    * 上游 429 既可能以 SDK 的 {@link OpenAIServiceException} 出现，也可能被供应商包装成
    * 普通异常。这里统一识别，业务层不再各自解析错误码或文案。
    */

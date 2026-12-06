@@ -1,5 +1,7 @@
 package interview.guide.modules.knowledgebase.listener;
 
+import interview.guide.common.ai.AiCallContextHolder;
+import interview.guide.common.ai.AiFeature;
 import interview.guide.common.async.recovery.VectorizeRecoveryProperties;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.guide.modules.knowledgebase.model.VectorStatus;
@@ -82,7 +84,9 @@ public class VectorizeRecoveryScheduler {
           kbId, kb.getVectorRecoveryCount());
       return;
     }
-    boolean sent = producer.sendVectorizeTask(kbId);
+    boolean sent = AiCallContextHolder.supplyWith(
+        AiCallContextHolder.recoveryContext(kb.getOwnerId(), AiFeature.KB_VECTORIZE),
+        () -> producer.sendVectorizeTask(kbId));
     log.info("向量化卡住任务已补投: kbId={}, sent={}, recoveryCount={}",
         kbId, sent, kb.getVectorRecoveryCount());
   }

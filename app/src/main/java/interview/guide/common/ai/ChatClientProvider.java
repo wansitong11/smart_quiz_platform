@@ -34,6 +34,16 @@ public interface ChatClientProvider {
   String resolveChatProviderIdForUser(Long userId);
   String resolveVisionProviderIdForUser(Long userId);
 
+  /** 当前调用上下文的用户该模态（TEXT / VISION）是否走自配模型；供计费与熔断隔离复用。 */
+  default boolean isCurrentUserUsingByok(String modality) {
+    return false;
+  }
+
+  /** 指定用户该模态（TEXT / VISION）是否走自配模型。 */
+  default boolean isUserUsingByok(Long userId, String modality) {
+    return false;
+  }
+
   static boolean supportsEmbeddingDimensionOverride(String model) {
     String normalized = model == null ? "" : model.trim().toLowerCase(Locale.ROOT);
     return !(normalized.contains("bge-m3") || normalized.contains("bge-large")

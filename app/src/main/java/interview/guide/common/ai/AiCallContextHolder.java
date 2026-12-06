@@ -39,6 +39,18 @@ public final class AiCallContextHolder {
     }
   }
 
+  /** 恢复调度器补投任务时使用的归因上下文，保证重启恢复后仍按原用户路由。 */
+  public static AiCallContext recoveryContext(Long ownerId, AiFeature feature) {
+    return new AiCallContext(ownerId, feature, "recover", null, null, "RECOVERY");
+  }
+
+  public static boolean supplyWith(AiCallContext context,
+      java.util.function.BooleanSupplier action) {
+    boolean[] result = new boolean[1];
+    runWith(context, () -> result[0] = action.getAsBoolean());
+    return result[0];
+  }
+
   public static void runWith(AiCallContext context, Runnable action) {
     AiCallContext previous = HOLDER.get();
     HOLDER.set(context);

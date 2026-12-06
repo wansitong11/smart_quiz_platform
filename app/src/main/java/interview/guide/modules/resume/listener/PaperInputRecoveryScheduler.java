@@ -1,5 +1,7 @@
 package interview.guide.modules.resume.listener;
 
+import interview.guide.common.ai.AiCallContextHolder;
+import interview.guide.common.ai.AiFeature;
 import interview.guide.common.async.recovery.PaperInputRecoveryProperties;
 import interview.guide.common.model.AsyncTaskStatus;
 import interview.guide.modules.practice.model.PracticePaperEntity;
@@ -82,7 +84,9 @@ public class PaperInputRecoveryScheduler {
             return;
         }
         if (resumeRepository.incrementInputRecoveryCount(paperId, taskId) == 1) {
-            producer.sendInputTask(paperId, taskId);
+            AiCallContextHolder.runWith(
+                AiCallContextHolder.recoveryContext(paper.getOwnerId(), AiFeature.PAPER_IMPORT),
+                () -> producer.sendInputTask(paperId, taskId));
         }
     }
 }

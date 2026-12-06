@@ -62,6 +62,7 @@ public class StructuredOutputInvoker {
     private final int rateLimitMaxWaitMs;
     private final MeterRegistry meterRegistry;
     private final VisionRequestGuard visionRequestGuard;
+    private volatile LlmProviderRegistry llmProviderRegistry;
 
     public StructuredOutputInvoker(
         StructuredOutputProperties properties,
@@ -84,6 +85,11 @@ public class StructuredOutputInvoker {
         this.rateLimitMaxWaitMs = properties.getStructuredRateLimitMaxWaitMs();
         this.meterRegistry = meterRegistry;
         this.visionRequestGuard = visionRequestGuard;
+    }
+
+    @Autowired(required = false)
+    public void setLlmProviderRegistry(LlmProviderRegistry llmProviderRegistry) {
+        this.llmProviderRegistry = llmProviderRegistry;
     }
 
     public <T> T invoke(
@@ -466,6 +472,14 @@ public class StructuredOutputInvoker {
             return callStructuredOutput(
                 chatClient, systemPrompt, userPrompt, media, outputConverter, logContext, log,
                 validateSchema, rawResponseConsumer);
+        }
+        LlmProviderRegistry registry = this.llmProviderRegistry;
+        if (registry != null && registry.isCurrentUserUsingByok("VISION")) {
+            AiCallContextHolder.AiCallContext context = AiCallContextHolder.get();
+            Long userId = context == null ? null : context.userId();
+            return visionRequestGuard.executeByok(userId, () -> callStructuredOutput(
+                chatClient, systemPrompt, userPrompt, media, outputConverter, logContext, log,
+                validateSchema, rawResponseConsumer));
         }
         return visionRequestGuard.execute(() -> callStructuredOutput(
             chatClient, systemPrompt, userPrompt, media, outputConverter, logContext, log,

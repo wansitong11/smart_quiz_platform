@@ -6,14 +6,15 @@ import interview.guide.modules.aicost.dto.AiUsageDtos.EstimateRequest;
 import interview.guide.modules.aicost.dto.AiUsageDtos.EstimateResult;
 import interview.guide.modules.aicost.dto.AiUsageDtos.FeatureUsage;
 import interview.guide.modules.aicost.dto.AiUsageDtos.QuotaView;
+import interview.guide.modules.llmprovider.model.UserAiModelConfigEntity;
+import interview.guide.modules.llmprovider.service.UserByokStatusResolver;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.List;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 @Service
-@RequiredArgsConstructor
 public class AiUsageEstimateService {
 
   private static final List<AiFeature> MONITORED = List.of(
@@ -28,6 +29,27 @@ public class AiUsageEstimateService {
   private final AiCostEstimator estimator;
   private final AiBudgetService budgetService;
   private final UserAccessPolicy accessPolicy;
+  private final UserByokStatusResolver byokStatusResolver;
+
+  /** 兼容旧调用方：不带 BYOK 状态解析器。 */
+  public AiUsageEstimateService(
+      AiCostEstimator estimator,
+      AiBudgetService budgetService,
+      UserAccessPolicy accessPolicy) {
+    this(estimator, budgetService, accessPolicy, null);
+  }
+
+  @Autowired
+  public AiUsageEstimateService(
+      AiCostEstimator estimator,
+      AiBudgetService budgetService,
+      UserAccessPolicy accessPolicy,
+      @Autowired(required = false) UserByokStatusResolver byokStatusResolver) {
+    this.estimator = estimator;
+    this.budgetService = budgetService;
+    this.accessPolicy = accessPolicy;
+    this.byokStatusResolver = byokStatusResolver;
+  }
 
   public EstimateResult estimate(Long userId, EstimateRequest request) {
     AiFeature feature = parseFeature(request.feature());
@@ -49,17 +71,26 @@ public class AiUsageEstimateService {
   /** 当前用户额度：只返回月度累计百分比；授权与管理员返回不限额度。 */
   public QuotaView quota(Long userId) {
     String tier = accessPolicy.tier(userId).name();
+    boolean usingByokText = byokStatusResolver != null
+        && byokStatusResolver.isUserUsingByok(userId, UserAiModelConfigEntity.TEXT);
+    boolean usingByokVision = byokStatusResolver != null
+        && byokStatusResolver.isUserUsingByok(userId, UserAiModelConfigEntity.VISION);
+    boolean allowPlatformFallback = byokStatusResolver == null
+        || byokStatusResolver.isAllowPlatformFallback();
     if (accessPolicy.isExempt(userId)) {
-      return new QuotaView(tier, true, BigDecimal.ZERO);
+      return new QuotaView(tier, true, BigDecimal.ZERO,
+          usingByokText, usingByokVision, allowPlatformFallback);
     }
     BigDecimal quota = budgetService.monthlyQuotaCny(userId);
     if (quota == null) {
-      return new QuotaView(tier, true, BigDecimal.ZERO);
+      return new QuotaView(tier, true, BigDecimal.ZERO,
+          usingByokText, usingByokVision, allowPlatformFallback);
     }
     BigDecimal percent = budgetService.percentUsed(userId)
         .max(BigDecimal.ZERO)
         .min(BigDecimal.valueOf(100));
-    return new QuotaView(tier, false, percent);
+    return new QuotaView(tier, false, percent,
+        usingByokText, usingByokVision, allowPlatformFallback);
   }
 
   /**

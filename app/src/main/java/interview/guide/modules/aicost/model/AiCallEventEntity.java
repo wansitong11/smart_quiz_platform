@@ -22,6 +22,9 @@ import lombok.NoArgsConstructor;
 @Table(name = "ai_call_events")
 public class AiCallEventEntity {
 
+  public static final String BILLING_PLATFORM = "PLATFORM";
+  public static final String BILLING_USER_BYOK = "USER_BYOK";
+
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   private Long id;
@@ -104,6 +107,10 @@ public class AiCallEventEntity {
   @Column(nullable = false)
   private boolean estimated;
 
+  @Column(name = "billing_source", nullable = false, length = 16)
+  @Builder.Default
+  private String billingSource = BILLING_PLATFORM;
+
   @Column(name = "occurred_at", nullable = false)
   private Instant occurredAt;
 
@@ -120,6 +127,9 @@ public class AiCallEventEntity {
     }
     if (tenantId == null) {
       tenantId = "default";
+    }
+    if (billingSource == null || billingSource.isBlank()) {
+      billingSource = BILLING_PLATFORM;
     }
     if (currency == null) {
       currency = "USD";

@@ -9,6 +9,8 @@ import interview.guide.common.exception.ErrorCode;
 import interview.guide.modules.aicost.AiOperationStatus;
 import interview.guide.modules.aicost.model.AiUsageOperationEntity;
 import interview.guide.modules.aicost.repository.AiUsageOperationRepository;
+import interview.guide.modules.llmprovider.model.UserAiModelConfigEntity;
+import interview.guide.modules.llmprovider.service.UserByokStatusResolver;
 import jakarta.annotation.PostConstruct;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -21,8 +23,8 @@ import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.redisson.api.RAtomicLong;
 import org.redisson.api.RBucket;
 import org.redisson.api.RLock;
@@ -41,7 +43,6 @@ import org.springframework.stereotype.Service;
  */
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class AiBudgetService implements AiCostControl {
 
   private static final BigDecimal MICRO = BigDecimal.valueOf(1_000_000);
@@ -62,6 +63,31 @@ public class AiBudgetService implements AiCostControl {
   private final UserAccessPolicy accessPolicy;
   private final AiQuotaConfigService quotaConfigService;
   private final AiMonthlyUsageService monthlyUsageService;
+  private final UserByokStatusResolver byokStatusResolver;
+
+  /** 兼容旧调用方：不带 BYOK 状态解析器，所有调用按平台计费。 */
+  public AiBudgetService(RedissonClient redissonClient,
+      AiUsageOperationRepository operationRepository, AiCostEstimator estimator,
+      UserAccessPolicy accessPolicy, AiQuotaConfigService quotaConfigService,
+      AiMonthlyUsageService monthlyUsageService) {
+    this(redissonClient, operationRepository, estimator, accessPolicy, quotaConfigService,
+        monthlyUsageService, null);
+  }
+
+  @Autowired
+  public AiBudgetService(RedissonClient redissonClient,
+      AiUsageOperationRepository operationRepository, AiCostEstimator estimator,
+      UserAccessPolicy accessPolicy, AiQuotaConfigService quotaConfigService,
+      AiMonthlyUsageService monthlyUsageService,
+      @Autowired(required = false) UserByokStatusResolver byokStatusResolver) {
+    this.redissonClient = redissonClient;
+    this.operationRepository = operationRepository;
+    this.estimator = estimator;
+    this.accessPolicy = accessPolicy;
+    this.quotaConfigService = quotaConfigService;
+    this.monthlyUsageService = monthlyUsageService;
+    this.byokStatusResolver = byokStatusResolver;
+  }
 
   private RScript rScript;
   private String reserveSha;
@@ -90,7 +116,16 @@ public class AiBudgetService implements AiCostControl {
    */
   public BudgetDecision reserve(String operationId, Long userId, AiFeature feature,
       BigDecimal estimatedCny) {
-    boolean exempt = accessPolicy.isExempt(userId);
+    boolean byokExempt = isByokExempt(userId, feature, null);
+    if (!byokExempt) {
+      assertPlatformFallbackAllowed(userId, feature);
+    }
+    return reserve(operationId, userId, feature, estimatedCny, byokExempt);
+  }
+
+  private BudgetDecision reserve(String operationId, Long userId, AiFeature feature,
+      BigDecimal estimatedCny, boolean byokExempt) {
+    boolean exempt = byokExempt || accessPolicy.isExempt(userId);
     AiUsageOperationEntity operation =
         saveOperation(operationId, userId, feature, estimatedCny, exempt);
     if (exempt || userId == null) {
@@ -130,6 +165,40 @@ public class AiBudgetService implements AiCostControl {
         .build();
     operationRepository.save(operation);
     return operation;
+  }
+
+  /** 本次调用是否由用户自配模型承担；承担时不占平台月度池。 */
+  boolean isByokExempt(Long userId, AiFeature feature, AiCostEstimateInput input) {
+    if (byokStatusResolver == null || userId == null || feature == null) {
+      return false;
+    }
+    String text = UserAiModelConfigEntity.TEXT;
+    String vision = UserAiModelConfigEntity.VISION;
+    return switch (feature) {
+      case KB_VECTORIZE, UNKNOWN -> false;
+      case PAPER_RECOGNIZE -> byokStatusResolver.isUserUsingByok(userId, vision);
+      case PAPER_IMPORT -> {
+        boolean textOnly = input != null && input.pageCount() != null && input.pageCount() == 0;
+        yield textOnly
+            ? byokStatusResolver.isUserUsingByok(userId, text)
+            : byokStatusResolver.isUserUsingByok(userId, text)
+                && byokStatusResolver.isUserUsingByok(userId, vision);
+      }
+      default -> byokStatusResolver.isUserUsingByok(userId, text);
+    };
+  }
+
+  /** 关闭平台兜底时，免费用户未配 BYOK 的平台模型功能直接拒绝，不占预算池。 */
+  private void assertPlatformFallbackAllowed(Long userId, AiFeature feature) {
+    if (byokStatusResolver == null || userId == null || feature == null
+        || feature == AiFeature.KB_VECTORIZE || feature == AiFeature.UNKNOWN
+        || accessPolicy.isExempt(userId)) {
+      return;
+    }
+    if (!byokStatusResolver.isAllowPlatformFallback()) {
+      throw new BusinessException(ErrorCode.AI_BYOK_REQUIRED,
+          "当前需先配置个人模型 API Key 才能使用该功能，请前往「设置 → 我的模型」填写");
+    }
   }
 
   private void markReleased(AiUsageOperationEntity operation) {
@@ -175,8 +244,12 @@ public class AiBudgetService implements AiCostControl {
 
   private void reserveOnceOrThrow(String operationId, Long userId, AiFeature feature,
       AiCostEstimateInput input) {
+    boolean byokExempt = isByokExempt(userId, feature, input);
+    if (!byokExempt) {
+      assertPlatformFallbackAllowed(userId, feature);
+    }
     BigDecimal estimated = estimator.estimate(feature, input);
-    if (reserve(operationId, userId, feature, estimated) == BudgetDecision.HARD_LIMIT) {
+    if (reserve(operationId, userId, feature, estimated, byokExempt) == BudgetDecision.HARD_LIMIT) {
       throw new AiBudgetExceededException(
           "本月 AI 额度已用完，" + resetHint() + "；额度恢复后可继续使用。");
     }

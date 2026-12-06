@@ -11,6 +11,8 @@ import org.springframework.stereotype.Component;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -24,11 +26,20 @@ import java.util.function.Supplier;
 @Component
 public class VisionRequestGuard {
 
+  private static final int MAX_BYOK_USER_BUCKETS = 1024;
+  private static final Long ANONYMOUS_BYOK_USER = -1L;
+
   private final VisionRequestGuardProperties properties;
   private final Semaphore inFlight;
   private final Semaphore admission;
   private final Counter rejectedCounter;
   private final Object circuitMonitor = new Object();
+  private final Map<Long, Semaphore> byokUserSemaphores = new LinkedHashMap<>(64, 0.75f, true) {
+    @Override
+    protected boolean removeEldestEntry(Map.Entry<Long, Semaphore> eldest) {
+      return size() > MAX_BYOK_USER_BUCKETS;
+    }
+  };
 
   private CircuitState circuitState = CircuitState.CLOSED;
   private int consecutiveCircuitFailures;
@@ -102,6 +113,30 @@ public class VisionRequestGuard {
         permit.release();
       }
       admission.release();
+    }
+  }
+
+  /**
+   * 用户自配视觉模型的独立并发保护：按用户隔离并发，不读写平台共享熔断器。
+   */
+  public <T> T executeByok(Long userId, Supplier<T> request) {
+    Semaphore userInFlight = byokSemaphoreFor(userId);
+    if (!tryAcquire(userInFlight)) {
+      reject();
+      throw new VisionRequestRejectedException("AI 识图请求等待超时，请稍后重试");
+    }
+    try {
+      return request.get();
+    } finally {
+      userInFlight.release();
+    }
+  }
+
+  private Semaphore byokSemaphoreFor(Long userId) {
+    Long key = userId == null ? ANONYMOUS_BYOK_USER : userId;
+    synchronized (byokUserSemaphores) {
+      return byokUserSemaphores.computeIfAbsent(
+          key, ignored -> new Semaphore(properties.getMaxInFlight(), true));
     }
   }
 

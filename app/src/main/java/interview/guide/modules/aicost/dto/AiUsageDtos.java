@@ -32,8 +32,14 @@ public final class AiUsageDtos {
   public record QuotaView(
       String tier,
       boolean unlimited,
-      BigDecimal percent
+      BigDecimal percent,
+      boolean usingByokText,
+      boolean usingByokVision,
+      boolean allowPlatformFallback
   ) {
+    public QuotaView(String tier, boolean unlimited, BigDecimal percent) {
+      this(tier, unlimited, percent, false, false, true);
+    }
   }
 
   /** 管理端月度总量池视图。 */
@@ -123,8 +129,16 @@ public final class AiUsageDtos {
       Long latencyMs,
       Long inputTokens,
       Long outputTokens,
-      BigDecimal estimatedCost
+      BigDecimal estimatedCost,
+      String billingSource
   ) {
+    public EventItem(
+        Long id, Instant occurredAt, Long userId, String userName, String feature,
+        String provider, String model, String modality, String status, Long latencyMs,
+        Long inputTokens, Long outputTokens, BigDecimal estimatedCost) {
+      this(id, occurredAt, userId, userName, feature, provider, model, modality, status,
+          latencyMs, inputTokens, outputTokens, estimatedCost, "PLATFORM");
+    }
   }
 
   public record ModelOption(

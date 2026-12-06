@@ -48,9 +48,13 @@ public class FreeModelConcurrencyGate {
         || !StringUtils.hasText(modality)) {
       return false;
     }
+    String normalizedProvider = providerId.trim();
+    if (normalizedProvider.startsWith("byok:")) {
+      return false;
+    }
     String normalizedModality = normalizeModality(modality);
-    return costCalculator.freeStatus(providerId.trim(), model.trim(), normalizedModality)
-        .orElseGet(() -> configuredFree(providerId.trim(), normalizedModality));
+    return costCalculator.freeStatus(normalizedProvider, model.trim(), normalizedModality)
+        .orElseGet(() -> configuredFree(normalizedProvider, normalizedModality));
   }
 
   public boolean isCurrentTextModelFree(LlmProviderRegistry registry) {

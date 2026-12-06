@@ -73,6 +73,7 @@ public enum ErrorCode {
     AI_RATE_LIMIT_EXCEEDED(7005, "AI服务调用频率超限"),
     AI_BUDGET_EXCEEDED(7006, "本月 AI 额度已用尽"),
     AI_PRICE_CONFIG_INVALID(7007, "模型价格配置无效"),
+    AI_BYOK_REQUIRED(7008, "请先在「设置 → 我的模型」配置个人模型 API Key"),
 
     // ========== 限流模块错误 8xxx ==========
     RATE_LIMIT_EXCEEDED(8001, "请求过于频繁，请稍后再试"),

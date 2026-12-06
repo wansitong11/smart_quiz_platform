@@ -1,5 +1,10 @@
 package interview.guide.common.async;
 
+import com.openai.core.http.Headers;
+import com.openai.errors.InternalServerException;
+import com.openai.errors.PermissionDeniedException;
+import com.openai.errors.RateLimitException;
+import com.openai.errors.UnauthorizedException;
 import interview.guide.common.ai.AiCostControl;
 import interview.guide.common.constant.AsyncTaskStreamConstants;
 import interview.guide.common.exception.BusinessException;
@@ -140,6 +145,52 @@ class AbstractStreamConsumerConcurrencyTest {
     fixture.close();
   }
 
+  @Test
+  @DisplayName("认证 / 欠费 / BYOK 缺失类失败直接落失败，不重试")
+  void failsFastWithoutRetryOnAiConfigFailures() throws Exception {
+    RuntimeException[] failures = {
+        UnauthorizedException.builder().headers(Headers.builder().build()).build(),
+        PermissionDeniedException.builder().headers(Headers.builder().build()).build(),
+        new BusinessException(ErrorCode.AI_BYOK_REQUIRED, "请先配置个人模型")
+    };
+    for (RuntimeException failure : failures) {
+      Fixture fixture = new Fixture(false, true);
+      fixture.consumer.customFailure = failure;
+      fixture.deliverSingleMessage("1");
+
+      fixture.consumer.init();
+
+      verify(fixture.redis, timeout(2000))
+          .streamAck(anyString(), anyString(), any(StreamMessageId.class));
+      assertThat(fixture.consumer.failureCount.get()).isEqualTo(1);
+      assertThat(fixture.consumer.retryCount.get()).isZero();
+      fixture.close();
+    }
+  }
+
+  @Test
+  @DisplayName("429 限流与 5xx 仍按原策略重试")
+  void stillRetriesRateLimitAndServerErrors() throws Exception {
+    RuntimeException[] failures = {
+        RateLimitException.builder().headers(Headers.builder().build()).build(),
+        InternalServerException.builder().statusCode(500).headers(Headers.builder().build()).build(),
+        new IllegalStateException("普通运行时异常")
+    };
+    for (RuntimeException failure : failures) {
+      Fixture fixture = new Fixture(false, true);
+      fixture.consumer.customFailure = failure;
+      fixture.deliverSingleMessage("1");
+
+      fixture.consumer.init();
+
+      verify(fixture.redis, timeout(2000))
+          .streamAck(anyString(), anyString(), any(StreamMessageId.class));
+      assertThat(fixture.consumer.retryCount.get()).isEqualTo(1);
+      assertThat(fixture.consumer.failureCount.get()).isZero();
+      fixture.close();
+    }
+  }
+
   private static final class Fixture {
 
     private final RedisService redis = mock(RedisService.class);
@@ -235,6 +286,7 @@ class AbstractStreamConsumerConcurrencyTest {
         new java.util.concurrent.atomic.AtomicInteger();
     private final AtomicReference<CountDownLatch> release = new AtomicReference<>();
     private volatile boolean failTerminalState;
+    private volatile RuntimeException customFailure;
 
     private TestConsumer(
         RedisService redisService,
@@ -307,6 +359,9 @@ class AbstractStreamConsumerConcurrencyTest {
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
         }
+      }
+      if (customFailure != null) {
+        throw customFailure;
       }
       if (failOneMessage && "1".equals(payload)) {
         throw new BusinessException(

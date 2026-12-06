@@ -1,5 +1,7 @@
 package interview.guide.modules.resume.listener;
 
+import interview.guide.common.ai.AiCallContextHolder;
+import interview.guide.common.ai.AiFeature;
 import interview.guide.common.async.recovery.PaperRecognitionRecoveryProperties;
 import interview.guide.modules.practice.model.PracticePaperEntity;
 import interview.guide.modules.practice.model.RecognitionStatus;
@@ -96,7 +98,9 @@ public class PaperRecognitionRecoveryScheduler {
         alreadyPending, properties.getMaxRecoveryCount())) {
       return;
     }
-    boolean sent = producer.sendRecognitionTask(paperId, paper.getRecognitionTaskId());
+    boolean sent = AiCallContextHolder.supplyWith(
+        AiCallContextHolder.recoveryContext(paper.getRecognitionTaskOwnerId(), AiFeature.PAPER_RECOGNIZE),
+        () -> producer.sendRecognitionTask(paperId, paper.getRecognitionTaskId()));
     log.info("试卷识别卡住任务已补投: paperId={}, sent={}, recoveryCount={}",
         paperId, sent, paper.getRecognitionRecoveryCount());
     PaperFlowLog.event("PAPER_RECOVERY_END paperId={}, sent={}, recoveryCount={}",

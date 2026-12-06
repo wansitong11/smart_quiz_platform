@@ -12,7 +12,10 @@ import interview.guide.common.exception.BusinessException;
 import interview.guide.common.exception.ErrorCode;
 import interview.guide.modules.llmprovider.repository.LlmGlobalSettingRepository;
 import interview.guide.modules.llmprovider.repository.LlmProviderRepository;
+import interview.guide.modules.llmprovider.model.UserAiModelConfigEntity;
+import interview.guide.modules.llmprovider.repository.UserAiModelConfigRepository;
 import interview.guide.modules.llmprovider.repository.UserModelOverrideRepository;
+import interview.guide.modules.llmprovider.service.UserVendorCatalog.VendorPreset;
 import interview.guide.modules.llmprovider.service.ApiKeyEncryptionService;
 import interview.guide.modules.llmprovider.service.LlmProviderCatalog;
 import interview.guide.modules.llmprovider.service.LlmProviderCatalog.ProviderSnapshot;
@@ -39,6 +42,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -69,6 +73,14 @@ public class ChatClientFactory implements ChatClientProvider {
     private final ToolCallback interviewSkillsToolCallback;
     private final ChatMemory chatMemory;
     private final AiCallMeter aiCallMeter;
+    private final ApiKeyEncryptionService encryptionService;
+    private final UserAiModelConfigRepository byokConfigRepository;
+    private final UserVendorCatalog vendorCatalog;
+    /** 用户自配模型的有界客户端缓存，与平台缓存互相独立，reload() 不会清空它。 */
+    private BoundedTtlCache<String, ChatClient> byokClients = newByokCache();
+    private BoundedTtlCache<String, OpenAiChatModel> byokModels = newByokCache();
+    private static final int BYOK_CACHE_MAX_SIZE = 128;
+    private static final Duration BYOK_CACHE_IDLE_TTL = Duration.ofMinutes(15);
     private static final Map<String, String> RECOMMENDED_EMBEDDING_MODELS = Map.of(
         "dashscope", "text-embedding-v3",
         "glm", "embedding-3",
@@ -90,8 +102,13 @@ public class ChatClientFactory implements ChatClientProvider {
             @Autowired(required = false) ObservationRegistry observationRegistry,
             @Autowired(required = false) @Qualifier("interviewSkillsToolCallback") ToolCallback interviewSkillsToolCallback,
             @Autowired(required = false) ChatMemory chatMemory,
-            @Autowired(required = false) AiCallMeter aiCallMeter) {
+            @Autowired(required = false) AiCallMeter aiCallMeter,
+            @Autowired(required = false) UserAiModelConfigRepository byokConfigRepository,
+            @Autowired(required = false) UserVendorCatalog vendorCatalog) {
         this.properties = properties;
+        this.encryptionService = encryptionService;
+        this.byokConfigRepository = byokConfigRepository;
+        this.vendorCatalog = vendorCatalog;
         this.catalog = new LlmProviderCatalog(properties, providerRepository,
             globalSettingRepository, userModelOverrideRepository, encryptionService);
         this.modelPolicy = new LlmModelPolicy(properties, catalog);
@@ -100,6 +117,22 @@ public class ChatClientFactory implements ChatClientProvider {
         this.interviewSkillsToolCallback = interviewSkillsToolCallback;
         this.chatMemory = chatMemory;
         this.aiCallMeter = aiCallMeter;
+    }
+
+    public ChatClientFactory(
+            LlmProviderProperties properties,
+            LlmProviderRepository providerRepository,
+            LlmGlobalSettingRepository globalSettingRepository,
+            UserModelOverrideRepository userModelOverrideRepository,
+            ApiKeyEncryptionService encryptionService,
+            ToolCallingManager toolCallingManager,
+            ObservationRegistry observationRegistry,
+            ToolCallback interviewSkillsToolCallback,
+            ChatMemory chatMemory,
+            AiCallMeter aiCallMeter) {
+        this(properties, providerRepository, globalSettingRepository, userModelOverrideRepository,
+            encryptionService, toolCallingManager, observationRegistry, interviewSkillsToolCallback,
+            chatMemory, aiCallMeter, null, null);
     }
 
     public ChatClientFactory(
@@ -141,6 +174,10 @@ public class ChatClientFactory implements ChatClientProvider {
      * @return The default ChatClient instance
      */
     public ChatClient getDefaultChatClient() {
+        Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byokTextClient(byok.get(), "default");
+        }
         return getChatClient(resolveChatProviderIdForCurrentUser());
     }
 
@@ -149,6 +186,10 @@ public class ChatClientFactory implements ChatClientProvider {
      * 与 {@link #getDefaultChatClient()} 的区别在于不挂 Skill 工具与记忆 Advisor，避免无关上下文干扰。
      */
     public ChatClient getPlainChatClient() {
+        Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byokTextClient(byok.get(), "plain");
+        }
         return getPlainChatClient(resolveChatProviderIdForCurrentUser());
     }
 
@@ -157,6 +198,10 @@ public class ChatClientFactory implements ChatClientProvider {
      * 学生解析生成仍使用 {@link #getPlainChatClient()}。
      */
     public ChatClient getPlainReasoningChatClient() {
+        Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byokTextClient(byok.get(), "plain:reasoning");
+        }
         String id = resolveChatProviderIdForCurrentUser();
         return clientCache.computeIfAbsent(id + ":plain:reasoning",
             key -> createPlainReasoningChatClient(id));
@@ -167,10 +212,25 @@ public class ChatClientFactory implements ChatClientProvider {
      * the legacy "default" alias.
      */
     public ChatClient getChatClientOrDefault(String providerId) {
+        Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byokTextClient(byok.get(), "default");
+        }
         return getChatClient(resolveProviderId(providerId));
     }
 
     public ChatClient getChatClientOrDefault(String providerId, ShortTextOptions limits) {
+      Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.TEXT);
+      if (byok.isPresent()) {
+        ByokRoute route = byok.get();
+        String variant = "short-text:" + limits.timeout().toMillis() + ":" + limits.maxOutputTokens();
+        return byokClients.get(route.cacheKey(variant), () -> {
+          OpenAiChatModel model = buildByokModel(route, false, limits);
+          ChatClient.Builder builder = ChatClient.builder(model);
+          attachAiMeter(builder, route.providerId(), route.modelName(), "TEXT");
+          return builder.build();
+        });
+      }
       String id = resolveProviderId(providerId);
       String key = id + ":short-text:" + limits.timeout().toMillis() + ":"
           + limits.maxOutputTokens();
@@ -193,7 +253,7 @@ public class ChatClientFactory implements ChatClientProvider {
             .options(options).observationRegistry(observationRegistry == null
                 ? ObservationRegistry.NOOP : observationRegistry).build();
         var builder = ChatClient.builder(model);
-        attachAiMeter(builder, id, "TEXT");
+        attachAiMeter(builder, id, config.model(), "TEXT");
         log.info("短文本客户端: provider={}, model={}, timeoutMs={}, maxOutputTokens={}",
             id, config.model(), timeout, limits.maxOutputTokens());
         return builder.build();
@@ -205,6 +265,10 @@ public class ChatClientFactory implements ChatClientProvider {
      * 这些场景要求模型一次性返回可解析 JSON，不应混入工具调用消息。
      */
     public ChatClient getPlainChatClient(String providerId) {
+        Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byokTextClient(byok.get(), "plain");
+        }
         String id = resolveProviderId(providerId);
         return clientCache.computeIfAbsent(id + ":plain", key -> createPlainChatClient(id));
     }
@@ -245,11 +309,19 @@ public class ChatClientFactory implements ChatClientProvider {
      * 供需要按模型档位调整运行参数的服务读取，不改变 Provider 选择逻辑。
      */
     public String getCurrentUserChatProviderId() {
+        Optional<ByokRoute> byok = findByok(modelPolicy.currentUserId(), UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byok.get().providerId();
+        }
         return resolveChatProviderIdForCurrentUser();
     }
 
     /** 当前调用上下文实际使用的文本模型名（用于免费模型判定 / 成本展示）。 */
     public String getCurrentUserChatModelName() {
+        Optional<ByokRoute> byok = findByok(modelPolicy.currentUserId(), UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byok.get().modelName();
+        }
         String id = resolveChatProviderIdForCurrentUser();
         if (isBlank(id)) {
             return null;
@@ -261,11 +333,19 @@ public class ChatClientFactory implements ChatClientProvider {
      * 当前调用上下文实际使用的识图 Provider id（用户绑定 &gt; 全局默认识图）。
      */
     public String getCurrentUserVisionProviderId() {
+        Optional<ByokRoute> byok = findByok(modelPolicy.currentUserId(), UserAiModelConfigEntity.VISION);
+        if (byok.isPresent()) {
+            return byok.get().providerId();
+        }
         return resolveVisionProviderIdForCurrentUser();
     }
 
     /** 当前调用上下文实际使用的识图模型名（用于日志 / 落库展示 / 免费判定）。 */
     public String getCurrentUserVisionModelName() {
+        Optional<ByokRoute> byok = findByok(modelPolicy.currentUserId(), UserAiModelConfigEntity.VISION);
+        if (byok.isPresent()) {
+            return byok.get().modelName();
+        }
         String id = resolveVisionProviderIdForCurrentUser();
         if (isBlank(id)) {
             return null;
@@ -302,6 +382,15 @@ public class ChatClientFactory implements ChatClientProvider {
      * @param providerId 指定 Provider；空或 "default" 时使用视觉默认
      */
     public ChatClient getVisionChatClientOrDefault(String providerId) {
+        Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.VISION);
+        if (byok.isPresent()) {
+            ByokRoute route = byok.get();
+            return byokClients.get(route.cacheKey("vision"), () -> {
+                ChatClient.Builder builder = ChatClient.builder(byokChatModel(route, false));
+                attachAiMeter(builder, route.providerId(), route.modelName(), "VISION");
+                return builder.build();
+            });
+        }
         String id;
         if (providerId == null || providerId.isBlank()
             || "default".equalsIgnoreCase(providerId.trim())) {
@@ -323,6 +412,10 @@ public class ChatClientFactory implements ChatClientProvider {
      * 不加 Memory Advisor（语音面试手动管理对话历史）。
      */
     public ChatClient getVoiceChatClient(String providerId) {
+        Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byokTextClient(byok.get(), "voice");
+        }
         String id = resolveProviderId(providerId);
         return clientCache.computeIfAbsent(id + ":voice", key -> createVoiceChatClient(id));
     }
@@ -336,6 +429,10 @@ public class ChatClientFactory implements ChatClientProvider {
      * </p>
      */
     public ChatClient getAgentChatClient(String providerId) {
+        Optional<ByokRoute> byok = resolveByok(UserAiModelConfigEntity.TEXT);
+        if (byok.isPresent()) {
+            return byokTextClient(byok.get(), "agent");
+        }
         String id = resolveProviderId(providerId);
         return clientCache.computeIfAbsent(id + ":agent", key -> createAgentChatClient(id));
     }
@@ -365,8 +462,11 @@ public class ChatClientFactory implements ChatClientProvider {
     }
 
     private ChatClient createChatClient(String providerId) {
-        OpenAiChatModel chatModel = getChatModel(providerId);
+        return createChatClient(providerId, getChatModel(providerId),
+            meterModel(providerId));
+    }
 
+    private ChatClient createChatClient(String providerId, OpenAiChatModel chatModel, String modelName) {
         ChatClient.Builder builder = ChatClient.builder(chatModel);
         if (interviewSkillsToolCallback != null) {
             builder.defaultTools(interviewSkillsToolCallback);
@@ -377,24 +477,34 @@ public class ChatClientFactory implements ChatClientProvider {
             log.info("[LlmProviderRegistry] Applied {} advisors for provider {}", advisors.size(), providerId);
         }
 
-        attachAiMeter(builder, providerId, "TEXT");
+        attachAiMeter(builder, providerId, modelName, "TEXT");
         return builder.build();
     }
 
     private ChatClient createPlainChatClient(String providerId) {
-        OpenAiChatModel chatModel = getChatModel(providerId);
+        return createPlainChatClient(providerId, getChatModel(providerId),
+            meterModel(providerId));
+    }
+
+    private ChatClient createPlainChatClient(String providerId, OpenAiChatModel chatModel,
+            String modelName) {
         ChatClient.Builder builder = ChatClient.builder(chatModel);
         buildSafeGuardAdvisor().ifPresent(advisor -> builder.defaultAdvisors(List.of(advisor)));
-        attachAiMeter(builder, providerId, "TEXT");
+        attachAiMeter(builder, providerId, modelName, "TEXT");
         log.info("[LlmProviderRegistry] Created plain ChatClient (no tools) for {}", providerId);
         return builder.build();
     }
 
     private ChatClient createPlainReasoningChatClient(String providerId) {
-        OpenAiChatModel chatModel = getReasoningChatModel(providerId);
+        return createPlainReasoningChatClient(providerId, getReasoningChatModel(providerId),
+            meterModel(providerId));
+    }
+
+    private ChatClient createPlainReasoningChatClient(String providerId, OpenAiChatModel chatModel,
+            String modelName) {
         ChatClient.Builder builder = ChatClient.builder(chatModel);
         buildSafeGuardAdvisor().ifPresent(advisor -> builder.defaultAdvisors(List.of(advisor)));
-        attachAiMeter(builder, providerId, "TEXT");
+        attachAiMeter(builder, providerId, modelName, "TEXT");
         log.info("[LlmProviderRegistry] Created reasoning ChatClient for answer solving: {}", providerId);
         return builder.build();
     }
@@ -409,14 +519,18 @@ public class ChatClientFactory implements ChatClientProvider {
     private ChatClient createVisionChatClient(String providerId) {
         OpenAiChatModel chatModel = getChatModel(providerId);
         ChatClient.Builder builder = ChatClient.builder(chatModel);
-        attachAiMeter(builder, providerId, "VISION");
+        attachAiMeter(builder, providerId, meterModel(providerId), "VISION");
         log.info("[LlmProviderRegistry] Created vision ChatClient (no advisors) for {}", providerId);
         return builder.build();
     }
 
     private ChatClient createVoiceChatClient(String providerId) {
-        OpenAiChatModel chatModel = getChatModel(providerId);
+        return createVoiceChatClient(providerId, getChatModel(providerId),
+            meterModel(providerId));
+    }
 
+    private ChatClient createVoiceChatClient(String providerId, OpenAiChatModel chatModel,
+            String modelName) {
         ChatClient.Builder builder = ChatClient.builder(chatModel);
         if (interviewSkillsToolCallback != null) {
             builder.defaultTools(interviewSkillsToolCallback);
@@ -429,7 +543,7 @@ public class ChatClientFactory implements ChatClientProvider {
         if (!advisors.isEmpty()) {
             builder.defaultAdvisors(advisors);
         }
-        attachAiMeter(builder, providerId, "TEXT");
+        attachAiMeter(builder, providerId, modelName, "TEXT");
         log.info("[LlmProviderRegistry] Created voice ChatClient (SkillsTool + streaming ToolCall) for {}", providerId);
         return builder.build();
     }
@@ -442,8 +556,12 @@ public class ChatClientFactory implements ChatClientProvider {
      * </p>
      */
     private ChatClient createAgentChatClient(String providerId) {
-        OpenAiChatModel chatModel = getChatModel(providerId);
+        return createAgentChatClient(providerId, getChatModel(providerId),
+            meterModel(providerId));
+    }
 
+    private ChatClient createAgentChatClient(String providerId, OpenAiChatModel chatModel,
+            String modelName) {
         ChatClient.Builder builder = ChatClient.builder(chatModel);
         List<Advisor> advisors = new ArrayList<>();
         if (toolCallingManager != null) {
@@ -456,7 +574,7 @@ public class ChatClientFactory implements ChatClientProvider {
         if (!advisors.isEmpty()) {
             builder.defaultAdvisors(advisors);
         }
-        attachAiMeter(builder, providerId, "TEXT");
+        attachAiMeter(builder, providerId, modelName, "TEXT");
         log.info("[LlmProviderRegistry] Created agent ChatClient (streaming tools + chat memory) for {}", providerId);
         return builder.build();
     }
@@ -589,12 +707,160 @@ public class ChatClientFactory implements ChatClientProvider {
         return embeddingModel;
     }
 
-    private void attachAiMeter(ChatClient.Builder builder, String providerId, String modality) {
+    /** 只有挂了计量才需要模型名，避免多余的 Provider 读取。 */
+    private String meterModel(String providerId) {
+        return aiCallMeter == null ? null : loadProviderOrThrow(providerId).model();
+    }
+
+    private void attachAiMeter(ChatClient.Builder builder, String providerId, String model,
+            String modality) {
         if (aiCallMeter == null) {
             return;
         }
-        String model = loadProviderOrThrow(providerId).model();
         builder.defaultAdvisors(aiCallMeter.chatAdvisor(providerId, model, modality));
+    }
+
+    // ===== 用户自配模型（BYOK）路由 =====
+
+    /** 命中的用户自配路由；apiKey 只在构建客户端时临时解密，不保存。 */
+    private record ByokRoute(Long userId, String modality, VendorPreset vendor,
+            UserAiModelConfigEntity config) {
+        String providerId() {
+            return "byok:" + vendor.code();
+        }
+
+        String modelName() {
+            return config.getModelName();
+        }
+
+        /** 改 Key / 换模型 / 停用后 nonce 与 updatedAt 变化，旧缓存自然不再命中。 */
+        String cacheKey(String variant) {
+            return userId + "|" + modality + "|" + vendor.code() + "|" + config.getModelName()
+                + "|" + config.getApiKeyNonce() + "|" + config.getUpdatedAt() + "|" + variant;
+        }
+    }
+
+    private static <V> BoundedTtlCache<String, V> newByokCache() {
+        return new BoundedTtlCache<>(BYOK_CACHE_MAX_SIZE, BYOK_CACHE_IDLE_TTL, Clock.systemUTC());
+    }
+
+    /** 测试用：替换自配缓存的容量、空闲过期时间与时钟。 */
+    void replaceByokCaches(int maxSize, Duration idleTtl, Clock clock) {
+        byokClients = new BoundedTtlCache<>(maxSize, idleTtl, clock);
+        byokModels = new BoundedTtlCache<>(maxSize, idleTtl, clock);
+    }
+
+    int byokClientCacheSize() {
+        return byokClients.size();
+    }
+
+    /** 只读查询：用户该模态是否启用且厂商白名单支持，不做平台兜底拦截。 */
+    private Optional<ByokRoute> findByok(Long userId, String modality) {
+        if (userId == null || byokConfigRepository == null || vendorCatalog == null) {
+            return Optional.empty();
+        }
+        boolean vision = UserAiModelConfigEntity.VISION.equals(modality);
+        return byokConfigRepository.findByUserIdAndModality(userId, modality)
+            .filter(UserAiModelConfigEntity::isEnabled)
+            .flatMap(config -> vendorCatalog.findVendor(config.getVendorCode())
+                .filter(vendor -> vision ? vendor.supportsVision() : vendor.supportsText())
+                .map(vendor -> new ByokRoute(userId, modality, vendor, config)));
+    }
+
+    /** 取当前上下文的自配路由；未命中时对免费档执行 allow_platform_fallback 拦截。 */
+    private Optional<ByokRoute> resolveByok(String modality) {
+        Long userId = modelPolicy.currentUserId();
+        Optional<ByokRoute> route = findByok(userId, modality);
+        if (route.isEmpty()) {
+            modelPolicy.assertPlatformFallbackAllowed(userId);
+        }
+        return route;
+    }
+
+    @Override
+    public boolean isCurrentUserUsingByok(String modality) {
+        return findByok(modelPolicy.currentUserId(), modality).isPresent();
+    }
+
+    @Override
+    public boolean isUserUsingByok(Long userId, String modality) {
+        return findByok(userId, modality).isPresent();
+    }
+
+    private ChatClient byokTextClient(ByokRoute route, String variant) {
+        return byokClients.get(route.cacheKey(variant), () -> {
+            boolean reasoning = "plain:reasoning".equals(variant);
+            OpenAiChatModel model = byokChatModel(route, reasoning);
+            String providerId = route.providerId();
+            String modelName = route.modelName();
+            return switch (variant) {
+                case "plain" -> createPlainChatClient(providerId, model, modelName);
+                case "plain:reasoning" -> createPlainReasoningChatClient(providerId, model, modelName);
+                case "agent" -> createAgentChatClient(providerId, model, modelName);
+                case "voice" -> createVoiceChatClient(providerId, model, modelName);
+                default -> createChatClient(providerId, model, modelName);
+            };
+        });
+    }
+
+    private OpenAiChatModel byokChatModel(ByokRoute route, boolean reasoning) {
+        return byokModels.get(route.cacheKey(reasoning ? "model:reasoning" : "model:text"),
+            () -> buildByokModel(route, reasoning, null));
+    }
+
+    /** baseUrl 固定取厂商白名单；按厂商注入思考链开关与温度约束。 */
+    private OpenAiChatModel buildByokModel(ByokRoute route, boolean reasoning, ShortTextOptions limits) {
+        VendorPreset vendor = route.vendor();
+        UserAiModelConfigEntity config = route.config();
+        String apiKey = encryptionService.decrypt(config.getApiKeyNonce(), config.getApiKeyCiphertext());
+        boolean vision = UserAiModelConfigEntity.VISION.equals(route.modality());
+        long timeoutMs = limits != null ? limits.timeout().toMillis()
+            : (vision ? properties.getVisionRequestTimeout() : properties.getChatRequestTimeout()).toMillis();
+        int connectMs = limits != null ? (int) Math.min(3000, timeoutMs) : 10_000;
+        OpenAIClient sdk = ApiPathResolver.buildOpenAiClient(vendor.baseUrl(), apiKey,
+            connectMs, (int) timeoutMs, (int) timeoutMs);
+        OpenAiChatOptions.Builder options = OpenAiChatOptions.builder()
+            .model(config.getModelName())
+            .temperature(byokTemperature(vendor, limits != null ? 0.0 : 0.2))
+            .timeout(Duration.ofMillis(timeoutMs));
+        if (limits != null) {
+            options.maxTokens(limits.maxOutputTokens());
+        }
+        Map<String, Object> extra = byokExtraBody(vendor, config.getModelName(), reasoning);
+        if (!extra.isEmpty()) {
+            options.extraBody(extra);
+        }
+        log.info("[LlmProviderRegistry] Building BYOK ChatModel - userId={}, vendor={}, model={}, reasoning={}",
+            route.userId(), vendor.code(), config.getModelName(), reasoning);
+        return OpenAiChatModel.builder().openAiClient(sdk).openAiClientAsync(sdk.async())
+            .options(options.build())
+            .observationRegistry(observationRegistry != null ? observationRegistry : ObservationRegistry.NOOP)
+            .build();
+    }
+
+    static double byokTemperature(VendorPreset vendor, double base) {
+        return switch (vendor.code()) {
+            case "kimi" -> UserVendorCatalog.KIMI_TEST_TEMPERATURE;
+            case "minimax" -> Math.max(base, UserVendorCatalog.MINIMAX_TEMPERATURE_FLOOR);
+            default -> base;
+        };
+    }
+
+    static Map<String, Object> byokExtraBody(VendorPreset vendor, String modelName, boolean reasoning) {
+        Map<String, Object> extra = new LinkedHashMap<>();
+        switch (vendor.thinkingStyle()) {
+            case DASHSCOPE_ENABLE_THINKING -> extra.put("enable_thinking", reasoning);
+            case ZHIPU_THINKING -> extra.put("thinking",
+                Map.of("type", reasoning ? "enabled" : "disabled"));
+            case QWEN_ENABLE_THINKING -> {
+                if (modelName != null && modelName.toLowerCase(Locale.ROOT).contains("qwen3")) {
+                    extra.put("enable_thinking", reasoning);
+                }
+            }
+            case NONE -> {
+            }
+        }
+        return extra;
     }
 
     private List<Advisor> buildDefaultAdvisors(String providerId) {

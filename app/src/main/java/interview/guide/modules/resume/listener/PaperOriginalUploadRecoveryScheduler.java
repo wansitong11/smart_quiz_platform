@@ -1,5 +1,7 @@
 package interview.guide.modules.resume.listener;
 
+import interview.guide.common.ai.AiCallContextHolder;
+import interview.guide.common.ai.AiFeature;
 import interview.guide.common.async.recovery.PaperInputRecoveryProperties;
 import interview.guide.modules.resume.repository.ResumeRepository;
 import interview.guide.modules.resume.service.PaperOriginalUploadService;
@@ -28,7 +30,9 @@ public class PaperOriginalUploadRecoveryScheduler {
     for (var paper : papers.findStaleOriginalUploads(threshold, PageRequest.of(0, properties.getBatchSize()))) {
       try {
         if (uploads.recoverUploaded(paper.getId(), paper.getInputTaskId(), paper.getInputUploadAttemptId())) {
-          producer.sendInputTask(paper.getId(), paper.getInputTaskId());
+          AiCallContextHolder.runWith(
+              AiCallContextHolder.recoveryContext(paper.getOwnerId(), AiFeature.PAPER_IMPORT),
+              () -> producer.sendInputTask(paper.getId(), paper.getInputTaskId()));
         }
       } catch (RuntimeException error) {
         log.warn("原文件恢复失败，保留候选等待重试: paperId={}", paper.getId(), error);

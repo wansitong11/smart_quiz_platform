@@ -271,8 +271,10 @@ public abstract class AbstractStreamConsumer<T> {
 
         // 业务异常是确定性失败（文件没有文字层、素材缺失、参数不合法……），重试不会变好，
         // 直接落库真实原因，避免用户只看到一句"failed after retry 3"无从下手
-        if (error instanceof BusinessException
-            && !RetryableFailureClassifier.isRetryable(error)) {
+        // 密钥无效 / 欠费 / 模型不存在同样是确定性失败：重试 3 次只会白白消耗调用与等待
+        if ((error instanceof BusinessException
+            && !RetryableFailureClassifier.isRetryable(error))
+            || RetryableFailureClassifier.isNonRetryableAiConfigFailure(error)) {
             markFailed(payload, truncateError(describeFailure(error)));
             workerPool.recordFailed();
             return false;

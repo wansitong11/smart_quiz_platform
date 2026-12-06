@@ -125,7 +125,23 @@ public class LlmModelPolicy {
     return resolveDefaultVisionProviderId();
   }
 
-  private Long currentUserId() {
+  /**
+   * 用户未启用自配模型时的平台兜底闸门：仅免费档受 allow_platform_fallback=false 约束，
+   * 管理员 / 授权用户 / 系统任务（userId 为空）不受影响。
+   */
+  public void assertPlatformFallbackAllowed(Long userId) {
+    if (userId == null || tierResolver == null || !tierResolver.isFreeTier(userId)) {
+      return;
+    }
+    boolean allowed = catalog.globalSettings()
+        .map(LlmGlobalSettingEntity::isAllowPlatformFallback).orElse(true);
+    if (!allowed) {
+      throw new BusinessException(ErrorCode.AI_BYOK_REQUIRED,
+          "当前需先配置个人模型 API Key 才能使用该功能，请前往「设置 → 我的模型」填写");
+    }
+  }
+
+  public Long currentUserId() {
     AiCallContextHolder.AiCallContext context = AiCallContextHolder.get();
     return context == null ? null : context.userId();
   }

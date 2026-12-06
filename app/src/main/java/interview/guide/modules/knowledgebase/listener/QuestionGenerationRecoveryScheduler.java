@@ -1,5 +1,7 @@
 package interview.guide.modules.knowledgebase.listener;
 
+import interview.guide.common.ai.AiCallContextHolder;
+import interview.guide.common.ai.AiFeature;
 import interview.guide.modules.knowledgebase.model.KnowledgeBaseEntity;
 import interview.guide.modules.knowledgebase.model.QuestionGenStatus;
 import interview.guide.modules.knowledgebase.repository.KnowledgeBaseRepository;
@@ -41,7 +43,9 @@ public class QuestionGenerationRecoveryScheduler {
       String taskId = task.getQuestionGenTaskId();
       if (taskId != null
           && stateService.touchQueuedForRecovery(task.getId(), taskId, threshold)) {
-        producer.sendGenerateTask(task.getId(), taskId);
+        AiCallContextHolder.runWith(
+            AiCallContextHolder.recoveryContext(task.getOwnerId(), AiFeature.KB_QUESTION_GEN),
+            () -> producer.sendGenerateTask(task.getId(), taskId));
         log.info("重新投递等待中的题目生成任务: kbId={}, taskId={}", task.getId(), taskId);
       }
     }
@@ -54,7 +58,9 @@ public class QuestionGenerationRecoveryScheduler {
       String taskId = task.getQuestionGenTaskId();
       if (taskId != null
           && stateService.resetStaleProcessing(task.getId(), taskId, threshold)) {
-        producer.sendGenerateTask(task.getId(), taskId);
+        AiCallContextHolder.runWith(
+            AiCallContextHolder.recoveryContext(task.getOwnerId(), AiFeature.KB_QUESTION_GEN),
+            () -> producer.sendGenerateTask(task.getId(), taskId));
         log.warn("恢复卡住的题目生成任务: kbId={}, taskId={}", task.getId(), taskId);
       }
     }

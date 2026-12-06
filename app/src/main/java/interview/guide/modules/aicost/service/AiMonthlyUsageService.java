@@ -54,12 +54,25 @@ public class AiMonthlyUsageService {
     Map<String, AiModelPriceEntity> cnyPrices = currentCnyPrices(now);
     BigDecimal total = BigDecimal.ZERO;
     for (AiCallEventEntity event : events) {
+      if (isUserByokEvent(event)) {
+        continue;
+      }
       BigDecimal cost = cnyCost(event, cnyPrices);
       if (cost != null && cost.signum() > 0) {
         total = total.add(cost);
       }
     }
     return total.setScale(6, RoundingMode.HALF_UP);
+  }
+
+  private boolean isUserByokEvent(AiCallEventEntity event) {
+    if (event == null) {
+      return false;
+    }
+    if (AiCallEventEntity.BILLING_USER_BYOK.equalsIgnoreCase(event.getBillingSource())) {
+      return true;
+    }
+    return event.getProvider() != null && event.getProvider().startsWith("byok:");
   }
 
   private BigDecimal cnyCost(

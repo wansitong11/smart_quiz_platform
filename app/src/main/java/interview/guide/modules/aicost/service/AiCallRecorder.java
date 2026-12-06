@@ -13,6 +13,9 @@ import interview.guide.modules.aicost.AiCostProperties;
 import interview.guide.modules.aicost.AiModality;
 import interview.guide.modules.aicost.model.AiCallEventEntity;
 import interview.guide.modules.aicost.service.AiCostCalculator.CostResult;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
@@ -154,15 +157,19 @@ public class AiCallRecorder implements AiCallMeter {
         ChatClientRequest request,
         CallAdvisorChain chain) {
       AiCallContext context = AiCallContextHolder.get();
-      boolean free = freeModelConcurrencyGate.isFree(providerId, model, modality);
-      boolean throttle = free || providerConcurrencyGate.isConfigured(providerId, modality);
+      boolean byok = isByokProvider(providerId);
+      boolean free = !byok && freeModelConcurrencyGate.isFree(providerId, model, modality);
+      boolean throttle = !byok
+          && (free || providerConcurrencyGate.isConfigured(providerId, modality));
       boolean acquired = false;
       try {
-        acquired = acquire(context);
-        try (ProviderConcurrencyGate.Permit providerPermit =
-                 providerConcurrencyGate.acquire(providerId, modality);
-             FreeModelConcurrencyGate.Permit freePermit =
-                 freeModelConcurrencyGate.acquireIfFree(providerId, model, modality)) {
+        acquired = acquire(context, byok);
+        try (ProviderConcurrencyGate.Permit providerPermit = byok
+                 ? ProviderConcurrencyGate.Permit.noop()
+                 : providerConcurrencyGate.acquire(providerId, modality);
+             FreeModelConcurrencyGate.Permit freePermit = byok
+                 ? FreeModelConcurrencyGate.Permit.noop()
+                 : freeModelConcurrencyGate.acquireIfFree(providerId, model, modality)) {
           if (throttle) {
             rateLimitThrottle.awaitOpen(providerId, model, modality);
           }
@@ -191,16 +198,22 @@ public class AiCallRecorder implements AiCallMeter {
         ChatClientRequest request,
         StreamAdvisorChain chain) {
       AiCallContext context = AiCallContextHolder.get();
-      boolean free = freeModelConcurrencyGate.isFree(providerId, model, modality);
-      boolean throttle = free || providerConcurrencyGate.isConfigured(providerId, modality);
+      boolean byok = isByokProvider(providerId);
+      boolean free = !byok && freeModelConcurrencyGate.isFree(providerId, model, modality);
+      boolean throttle = !byok
+          && (free || providerConcurrencyGate.isConfigured(providerId, modality));
       return Flux.defer(() -> {
             boolean acquired = false;
             ProviderConcurrencyGate.Permit providerPermit = null;
             FreeModelConcurrencyGate.Permit freePermit = null;
             try {
-              acquired = acquire(context);
-              providerPermit = providerConcurrencyGate.acquire(providerId, modality);
-              freePermit = freeModelConcurrencyGate.acquireIfFree(providerId, model, modality);
+              acquired = acquire(context, byok);
+              providerPermit = byok
+                  ? ProviderConcurrencyGate.Permit.noop()
+                  : providerConcurrencyGate.acquire(providerId, modality);
+              freePermit = byok
+                  ? FreeModelConcurrencyGate.Permit.noop()
+                  : freeModelConcurrencyGate.acquireIfFree(providerId, model, modality);
               if (throttle) {
                 rateLimitThrottle.awaitOpen(providerId, model, modality);
               }
@@ -261,12 +274,22 @@ public class AiCallRecorder implements AiCallMeter {
     }
   }
 
+  private static boolean isByokProvider(String providerId) {
+    return providerId != null && providerId.startsWith("byok:");
+  }
+
   private boolean acquire(AiCallContext context) {
+    return acquire(context, false);
+  }
+
+  private boolean acquire(AiCallContext context, boolean byok) {
     if (!properties.isEnabled() || context == null || context.feature() == null
         || context.userId() == null) {
       return false;
     }
-    budgetService.ensureReserved(context.operationId(), context.userId(), context.feature());
+    if (!byok) {
+      budgetService.ensureReserved(context.operationId(), context.userId(), context.feature());
+    }
     return usageGate.tryAcquire(context.feature(), context.userId(), DEFAULT_ESTIMATE_TOKENS);
   }
 
@@ -340,8 +363,14 @@ public class AiCallRecorder implements AiCallMeter {
     long cachedTokens = usage == null ? 0
         : nvl(usage.getCacheReadInputTokens()) + nvl(usage.getCacheWriteInputTokens());
 
-    CostResult cost = costCalculator.estimate(
-        provider, model, modality, inputTokens, outputTokens, cachedTokens);
+    boolean byok = isByokProvider(provider);
+    CostResult cost = byok
+        ? new CostResult(BigDecimal.ZERO, "CNY", "byok", false)
+        : costCalculator.estimate(
+            provider, model, modality, inputTokens, outputTokens, cachedTokens);
+    String billingSource = byok
+        ? AiCallEventEntity.BILLING_USER_BYOK
+        : AiCallEventEntity.BILLING_PLATFORM;
 
     AiCallEventEntity event = AiCallEventEntity.builder()
         .requestId(context == null ? UUID.randomUUID().toString()
@@ -371,18 +400,19 @@ public class AiCallRecorder implements AiCallMeter {
         .currency(cost.currency())
         .priceVersion(cost.priceVersion())
         .estimated(cost.estimated())
-        .occurredAt(java.time.Instant.now())
+        .billingSource(billingSource)
+        .occurredAt(Instant.now())
         .build();
     ledgerWriter.record(event);
-    if (context != null && context.operationId() != null) {
+    if (!byok && context != null && context.operationId() != null) {
       budgetService.recordModelCall(context.operationId(),
           cost.amount() == null ? 0 : toMicro(cost.amount()));
     }
   }
 
-  private static long toMicro(java.math.BigDecimal amount) {
-    return amount.multiply(java.math.BigDecimal.valueOf(1_000_000))
-        .setScale(0, java.math.RoundingMode.HALF_UP).longValue();
+  private static long toMicro(BigDecimal amount) {
+    return amount.multiply(BigDecimal.valueOf(1_000_000))
+        .setScale(0, RoundingMode.HALF_UP).longValue();
   }
 
   private String resolveSource(AiCallContext context) {

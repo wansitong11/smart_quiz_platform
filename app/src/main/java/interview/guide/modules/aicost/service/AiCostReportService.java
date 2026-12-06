@@ -204,7 +204,8 @@ public class AiCostReportService {
         SELECT e.id, e.occurred_at, e.user_id,
                COALESCE(NULLIF(u.display_name, ''), u.username, '未知用户') AS user_name,
                e.feature, e.provider, e.model, e.modality, e.status,
-               e.latency_ms, e.input_tokens, e.output_tokens, e.estimated_cost
+               e.latency_ms, e.input_tokens, e.output_tokens, e.estimated_cost,
+               e.billing_source
         FROM ai_call_events e
         LEFT JOIN users u ON u.id = e.user_id
         WHERE %s
@@ -222,7 +223,8 @@ public class AiCostReportService {
             (Long) rs.getObject("latency_ms"),
             (Long) rs.getObject("input_tokens"),
             (Long) rs.getObject("output_tokens"),
-            rs.getBigDecimal("estimated_cost")
+            rs.getBigDecimal("estimated_cost"),
+            rs.getString("billing_source")
     ), pageArgs.toArray());
     return new PageResult<>(items, total == null ? 0 : total);
   }

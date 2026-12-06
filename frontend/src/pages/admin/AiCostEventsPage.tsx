@@ -119,7 +119,14 @@ export default function AiCostEventsPage() {
                   <td>{item.latencyMs == null ? '—' : `${item.latencyMs}ms`}</td>
                   <td>{fmtTokens(item.inputTokens)}</td>
                   <td>{fmtTokens(item.outputTokens)}</td>
-                  <td>{fmtUsd(item.estimatedCost)}</td>
+                  <td>
+                    {fmtUsd(item.estimatedCost)}
+                    {item.billingSource === 'USER_BYOK' && (
+                      <span className="ml-1.5 inline-flex items-center rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-600 dark:bg-indigo-900/30 dark:text-indigo-300">
+                        用户自付
+                      </span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

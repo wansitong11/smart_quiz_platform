@@ -130,6 +130,7 @@ jobs:
           pnpm run test:interview-entry
           pnpm run test:batch-upload
           pnpm run test:voice-url
+          pnpm run test:byok-models
 
       - name: Run paper analysis frontend tests
         run: |

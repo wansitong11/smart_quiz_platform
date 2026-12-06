@@ -1,5 +1,5 @@
 import { Link, Outlet, useLocation } from 'react-router-dom';
-import { CircleUser, SlidersHorizontal, Users, WalletCards } from 'lucide-react';
+import { CircleUser, KeyRound, SlidersHorizontal, Users, WalletCards } from 'lucide-react';
 import { ROUTES } from '../../constants/routes';
 import { useAuth } from '../../context/AuthContext';
 import { PERMISSIONS } from '../../types/auth';
@@ -20,6 +20,13 @@ const ITEMS: SettingsItem[] = [
     description: '账号、密码与登录',
     path: ROUTES.settingsAccount,
     icon: CircleUser,
+  },
+  {
+    key: 'myModels',
+    label: '我的模型',
+    description: '配置个人文字与识图 Key',
+    path: ROUTES.settingsMyModels,
+    icon: KeyRound,
   },
   {
     key: 'cost',

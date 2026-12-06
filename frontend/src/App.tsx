@@ -37,6 +37,7 @@ const AiCostUsersPage = lazy(() => import('./pages/admin/AiCostUsersPage'));
 const AiCostEventsPage = lazy(() => import('./pages/admin/AiCostEventsPage'));
 const SettingsCenterPage = lazy(() => import('./pages/settings/SettingsCenterPage'));
 const SettingsAccountSection = lazy(() => import('./pages/settings/SettingsAccountSection'));
+const MyModelsPage = lazy(() => import('./pages/settings/MyModelsPage'));
 const QuizHubPage = lazy(() => import('./pages/QuizHubPage'));
 const QuizPage = lazy(() => import('./pages/QuizPage'));
 const WrongQuestionsPage = lazy(() => import('./pages/WrongQuestionsPage'));
@@ -302,6 +303,7 @@ function App() {
             <Route path="settings" element={<SettingsCenterPage />}>
               <Route index element={<Navigate to="account" replace />} />
               <Route path="account" element={<SettingsAccountSection />} />
+              <Route path="my-models" element={<MyModelsPage />} />
               <Route
                 path="ai-cost"
                 element={(

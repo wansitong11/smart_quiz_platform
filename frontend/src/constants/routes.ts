@@ -2,6 +2,7 @@ export const ROUTES = {
   login: '/login',
   settings: '/settings',
   settingsAccount: '/settings/account',
+  settingsMyModels: '/settings/my-models',
   settingsCost: '/settings/ai-cost',
   settingsCostUsers: '/settings/ai-cost/users',
   settingsCostEvents: '/settings/ai-cost/events',

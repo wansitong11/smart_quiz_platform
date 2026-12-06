@@ -7,6 +7,8 @@ import {
   Camera,
 } from 'lucide-react';
 import { llmProviderApi } from '../api/llmProvider';
+import { byokModelsApi } from '../api/byokModels';
+import { emitByokConfigChanged } from '../utils/byokGuide';
 import ConfirmDialog from '../components/ConfirmDialog';
 import type {
   ProviderItem, CreateProviderRequest, UpdateProviderRequest,
@@ -172,6 +174,10 @@ export default function SettingsPage() {
   const [defaultVisionProviderId, setDefaultVisionProviderId] = useState('');
   const [loading, setLoading] = useState(true);
 
+  // 普通用户平台兜底总开关：关闭后未配自有 Key 的免费用户会被引导去配置
+  const [allowPlatformFallback, setAllowPlatformFallback] = useState(true);
+  const [savingFallback, setSavingFallback] = useState(false);
+
   // Modal state
   const [showModal, setShowModal] = useState(false);
   const [editingProvider, setEditingProvider] = useState<ProviderItem | null>(null);
@@ -238,14 +244,18 @@ export default function SettingsPage() {
 
   const loadData = useCallback(async () => {
     try {
-      const [providerList, defaultProvider] = await Promise.all([
+      const [providerList, defaultProvider, fallbackConfig] = await Promise.all([
         llmProviderApi.list(),
         llmProviderApi.getDefaultProvider(),
+        byokModelsApi.getPlatformFallback().catch(() => null),
       ]);
       setProviders(providerList);
       setDefaultProviderId(defaultProvider.defaultProvider);
       setDefaultEmbeddingProviderId(defaultProvider.defaultEmbeddingProvider);
       setDefaultVisionProviderId(defaultProvider.defaultVisionProvider ?? '');
+      if (fallbackConfig) {
+        setAllowPlatformFallback(fallbackConfig.allowPlatformFallback);
+      }
     } catch (err) {
       console.error('Failed to load settings:', err);
       showToast('加载数据失败', 'error');
@@ -253,6 +263,24 @@ export default function SettingsPage() {
       setLoading(false);
     }
   }, [showToast]);
+
+  const handleTogglePlatformFallback = async () => {
+    const nextValue = !allowPlatformFallback;
+    setSavingFallback(true);
+    try {
+      const updated = await byokModelsApi.updatePlatformFallback(nextValue);
+      setAllowPlatformFallback(updated.allowPlatformFallback);
+      emitByokConfigChanged();
+      showToast(updated.allowPlatformFallback
+        ? '已开启普通用户平台兜底模型'
+        : '已关闭普通用户平台兜底模型');
+    } catch (err) {
+      console.error('Failed to update platform fallback:', err);
+      showToast(err instanceof Error ? err.message : '更新平台兜底开关失败', 'error');
+    } finally {
+      setSavingFallback(false);
+    }
+  };
 
   useEffect(() => {
     loadData();
@@ -563,6 +591,35 @@ export default function SettingsPage() {
                   <Plus className="w-4 h-4" />
                   新增 Provider
                 </motion.button>
+              </div>
+
+              {/* 普通用户平台兜底总开关：影响未配置自有 Key 的免费用户 */}
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-slate-700 dark:bg-slate-900/30">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-slate-800 dark:text-white">
+                    普通用户平台兜底模型开关
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                    {allowPlatformFallback
+                      ? '未配置个人 Key 的普通用户可使用平台免费体验池模型，受月度体验额度限制。'
+                      : '关闭后，未配置个人 Key 的普通免费用户将收到提示并必须先配置自有 Key 才能调用文字/识图；管理员与授权用户、知识库向量化不受影响。'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={allowPlatformFallback}
+                  aria-label="普通用户平台兜底模型开关"
+                  disabled={savingFallback}
+                  onClick={handleTogglePlatformFallback}
+                  className={`relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                    allowPlatformFallback ? 'bg-primary-500' : 'bg-slate-300 dark:bg-slate-600'
+                  }`}
+                >
+                  <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${
+                    allowPlatformFallback ? 'left-[22px]' : 'left-0.5'
+                  }`} />
+                </button>
               </div>
 
               {/* Provider grid */}

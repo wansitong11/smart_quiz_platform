@@ -300,20 +300,24 @@ export default function Layout() {
               <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5 truncate">
                 {user?.roles?.map((role) => role.replace('ROLE_', '')).join('、') || '—'}
               </p>
-              {quota?.unlimited && (
-                <span className="mt-1 inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
-                  <ShieldCheck className="h-3 w-3" /> 不限额度
-                </span>
-              )}
-              {byokBadge && (
-                <span className={`mt-1 inline-flex items-center gap-1 text-[10px] font-medium ${
-                  byokBadge.tone === 'emerald'
-                    ? 'text-emerald-600 dark:text-emerald-400'
-                    : 'text-amber-600 dark:text-amber-400'
-                }`}
-                >
-                  <KeyRound className="h-3 w-3" /> {byokBadge.label}
-                </span>
+              {(quota?.unlimited || byokBadge) && (
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  {quota?.unlimited && (
+                    <span className="inline-flex items-center gap-1 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                      <ShieldCheck className="h-3 w-3" /> 不限额度
+                    </span>
+                  )}
+                  {byokBadge && (
+                    <span className={`inline-flex items-center gap-1 text-[10px] font-medium ${
+                      byokBadge.tone === 'emerald'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                    >
+                      <KeyRound className="h-3 w-3" /> {byokBadge.label}
+                    </span>
+                  )}
+                </div>
               )}
             </div>
             <ChevronRight className="w-4 h-4 shrink-0 text-slate-400" />

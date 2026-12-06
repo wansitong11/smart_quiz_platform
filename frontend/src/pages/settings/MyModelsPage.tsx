@@ -168,14 +168,24 @@ function SlotCard({
 
   const handleReuseToggle = (checked: boolean) => {
     if (checked) {
+      // 厂商已对齐且模型名已填时保留用户手选的模型，否则切到该厂商首个推荐识图模型
+      const textVendor = vendors.find(vendor => vendor.code === textSlot.vendorCode);
+      const firstVisionModel = recommendedModels(textVendor, 'VISION')[0]?.id ?? '';
+      const vendorAligned = draft.vendorCode === textSlot.vendorCode;
       onDraftChange(modality, {
         reuseTextKey: true,
         vendorCode: textSlot.vendorCode ?? '',
         apiKey: '',
+        ...(!vendorAligned || !draft.modelName.trim() ? { modelName: firstVisionModel } : {}),
       });
       return;
     }
-    onDraftChange(modality, { reuseTextKey: false, vendorCode: slot.vendorCode ?? '' });
+    // 退出复用要连同模型名一起退回已保存态，避免残留复用厂商的模型名
+    onDraftChange(modality, {
+      reuseTextKey: false,
+      vendorCode: slot.vendorCode ?? '',
+      modelName: slot.vendorCode ? (slot.modelName ?? '') : '',
+    });
   };
 
   const handleTest = async () => {
@@ -308,6 +318,7 @@ function SlotCard({
             className={INPUT_CLASS}
           >
             {models.length === 0 && <option value="">该厂商暂无预置模型</option>}
+            {models.length > 0 && !draft.modelName && <option value="">请选择推荐模型</option>}
             {models.map(model => (
               <option key={model.id} value={model.id}>
                 {model.label === model.id ? model.id : `${model.label} — ${model.id}`}
@@ -366,7 +377,8 @@ function SlotCard({
               type="button"
               onClick={() => setShowKey(prev => !prev)}
               aria-label={showKey ? '隐藏 API Key' : '显示 API Key'}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition-colors hover:text-slate-600 dark:hover:text-slate-300"
+              disabled={isReuseMode}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 transition-colors hover:text-slate-600 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:text-slate-300"
             >
               {showKey ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
             </button>
